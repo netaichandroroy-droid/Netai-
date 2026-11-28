@@ -32,14 +32,46 @@ class MemberStore(context: Context) {
     private fun loadAllLocked(): List<Member> {
         val rawFromPrefs = if (prefs.contains(KEY_MEMBERS)) prefs.getString(KEY_MEMBERS, null) else null
         val parsedFromPrefs = rawFromPrefs?.let { parseMembersJson(it) }
-        if (parsedFromPrefs != null) {
-            return parsedFromPrefs
-        }
+        val prefsRevision = prefs.getLong(KEY_MEMBERS_UPDATED_AT, 0L)
+
         val rawFromVault = DurableLocalVault.getSection(appContext, VAULT_SECTION)
         val parsedFromVault = rawFromVault?.let { parseMembersJson(it) }
+        val vaultRevision = DurableLocalVault.getSection(appContext, VAULT_UPDATED_AT_SECTION)
+            ?.toLongOrNull() ?: 0L
+
+        if (parsedFromPrefs != null && parsedFromVault != null) {
+            val vaultIsNewer = vaultRevision > prefsRevision ||
+                (parsedFromPrefs.isEmpty() && prefsRevision == 0L && parsedFromVault.isNotEmpty())
+            if (vaultIsNewer) {
+                prefs.edit(commit = true) {
+                    putString(KEY_MEMBERS, rawFromVault)
+                    putLong(KEY_MEMBERS_UPDATED_AT, vaultRevision)
+                }
+                return parsedFromVault
+            }
+            if (prefsRevision > vaultRevision || (parsedFromPrefs.isNotEmpty() && parsedFromVault.isEmpty() && vaultRevision == 0L)) {
+                DurableLocalVault.putSection(appContext, VAULT_SECTION, rawFromPrefs)
+                if (prefsRevision > 0L) {
+                    DurableLocalVault.putSection(appContext, VAULT_UPDATED_AT_SECTION, prefsRevision.toString())
+                }
+            }
+            return parsedFromPrefs
+        }
+
+        if (parsedFromPrefs != null) {
+            if (rawFromVault == null) {
+                DurableLocalVault.putSection(appContext, VAULT_SECTION, rawFromPrefs)
+                if (prefsRevision > 0L) {
+                    DurableLocalVault.putSection(appContext, VAULT_UPDATED_AT_SECTION, prefsRevision.toString())
+                }
+            }
+            return parsedFromPrefs
+        }
+
         if (parsedFromVault != null) {
             prefs.edit(commit = true) {
                 putString(KEY_MEMBERS, rawFromVault)
+                putLong(KEY_MEMBERS_UPDATED_AT, vaultRevision)
             }
             return parsedFromVault
         }
@@ -130,9 +162,17 @@ class MemberStore(context: Context) {
             array.put(obj)
         }
         val json = array.toString()
-        val prefsOk = prefs.edit().putString(KEY_MEMBERS, json).commit()
-        val vaultOk = DurableLocalVault.putSection(appContext, VAULT_SECTION, json)
-        return prefsOk || vaultOk
+        val prevPrefsRev = prefs.getLong(KEY_MEMBERS_UPDATED_AT, 0L)
+        val prevVaultRev = DurableLocalVault.getSection(appContext, VAULT_UPDATED_AT_SECTION)
+            ?.toLongOrNull() ?: 0L
+        val writeRevision = maxOf(System.currentTimeMillis(), maxOf(prevPrefsRev, prevVaultRev) + 1L)
+        val prefsOk = prefs.edit()
+            .putString(KEY_MEMBERS, json)
+            .putLong(KEY_MEMBERS_UPDATED_AT, writeRevision)
+            .commit()
+        val vaultJsonOk = DurableLocalVault.putSection(appContext, VAULT_SECTION, json)
+        val vaultRevOk = DurableLocalVault.putSection(appContext, VAULT_UPDATED_AT_SECTION, writeRevision.toString())
+        return prefsOk || (vaultJsonOk && vaultRevOk)
     }
 
     fun verifyMemberLogin(loginId: String, rawPassword: String): MemberLoginResult {
@@ -288,6 +328,8 @@ class MemberStore(context: Context) {
         private const val MIN_CUSTOM_PASSWORD_LENGTH = 4
         private const val PREFS_NAME = "hisab_members_prefs"
         private const val KEY_MEMBERS = "members_json"
+        private const val KEY_MEMBERS_UPDATED_AT = "members_updated_at"
         private const val VAULT_SECTION = "members_json"
+        private const val VAULT_UPDATED_AT_SECTION = "members_updated_at"
     }
 }

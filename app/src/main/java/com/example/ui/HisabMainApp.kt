@@ -278,7 +278,7 @@ fun HisabMainApp(
     var editingTransaction by remember { mutableStateOf<HisabTransaction?>(null) }
     var deletingTransaction by remember { mutableStateOf<HisabTransaction?>(null) }
     var showChangePasswordDialog by remember { mutableStateOf(false) }
-    var showQuickAddMemberSheet by remember { mutableStateOf(false) }
+    var showQuickAddMemberSheet by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var showMemberAppLinkDialog by remember { mutableStateOf(false) }
     var showReportMenuPopup by remember { mutableStateOf(false) }
     var exportPictureCategory by remember { mutableStateOf(ReportCategory.MONTHLY) }

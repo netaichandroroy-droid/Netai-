@@ -1760,6 +1760,13 @@ class LocalHisabViewModel(
             onComplete(false)
             return
         }
+        if (cleanCode.length > 50) {
+            val msg = "Member code must be 50 characters or fewer."
+            _controls.update { it.copy(isSaving = false, lastSaveError = msg) }
+            showMessage(msg)
+            onComplete(false)
+            return
+        }
         if (cleanName.isEmpty()) {
             val msg = "Please enter the member name"
             _controls.update { it.copy(isSaving = false, lastSaveError = msg) }
@@ -1770,11 +1777,7 @@ class LocalHisabViewModel(
 
         val conflictsAdmin = cleanCode.equals(reservedAdminLoginId.trim(), ignoreCase = true) ||
             cleanCode.equals(AppLockCredentialStore.DEFAULT_LOGIN_ID, ignoreCase = true)
-        val conflictsMember = _members.value.any { other ->
-            other.id != editingId &&
-                other.code.trim().replace(Regex("\\s+"), " ").equals(cleanCode, ignoreCase = true)
-        }
-        if (conflictsAdmin || conflictsMember) {
+        if (conflictsAdmin) {
             val msg = "An account already exists with this Code (Login ID). Please use a different code."
             _controls.update { it.copy(isSaving = false, lastSaveError = msg) }
             showMessage(msg)
@@ -1782,74 +1785,102 @@ class LocalHisabViewModel(
             return
         }
 
+        val targetId = editingId ?: UUID.randomUUID().toString()
+        val syncDocId = CloudAutoSyncRepository.sanitizeId(targetId)
+        val wasAlreadyPending = cloudSyncPrefs?.getPendingUpserts(CloudAutoSyncRepository.COL_MEMBERS)
+            ?.contains(syncDocId) == true
+        cloudSyncPrefs?.markPendingUpsert(CloudAutoSyncRepository.COL_MEMBERS, syncDocId)
+
+        var validationFailureMessage: String? = null
         var savedMember: Member? = null
-        val updated = if (editingId == null) {
-            val defaultHash = PasswordHasher.hashPassword(cleanCode, minLength = 1)
-            val created = Member(
-                id = UUID.randomUUID().toString(),
-                name = cleanName,
-                designation = cleanDesignation,
-                phone = cleanPhone,
-                depot = cleanDepot,
-                code = cleanCode,
-                area = cleanArea,
-                isActive = isActive,
-                passwordHash = defaultHash,
-                isDefaultPassword = true,
-                email = cleanEmail,
-                address = cleanAddress,
-                joiningDate = cleanJoiningDate.ifBlank { BanglaFormatters.todayIso() }
-            )
-            savedMember = created
-            _members.value + created
-        } else {
-            _members.value.map { existing ->
-                if (existing.id == editingId) {
-                    val refreshedHash = if (existing.isDefaultPassword || existing.passwordHash.isBlank()) {
-                        PasswordHasher.hashPassword(cleanCode, minLength = 1)
+        val writeResult = memberStore.updateAtomic { currentMembers ->
+            val conflictsMember = currentMembers.any { other ->
+                other.id != editingId &&
+                    other.code.trim().replace(Regex("\\s+"), " ").equals(cleanCode, ignoreCase = true)
+            }
+            if (conflictsMember) {
+                validationFailureMessage = "An account already exists with this Code (Login ID). Please use a different code."
+                return@updateAtomic currentMembers
+            }
+            if (editingId == null) {
+                val defaultHash = PasswordHasher.hashPassword(cleanCode, minLength = 1)
+                val created = Member(
+                    id = targetId,
+                    name = cleanName,
+                    designation = cleanDesignation,
+                    phone = cleanPhone,
+                    depot = cleanDepot,
+                    code = cleanCode,
+                    area = cleanArea,
+                    isActive = isActive,
+                    passwordHash = defaultHash,
+                    isDefaultPassword = true,
+                    email = cleanEmail,
+                    address = cleanAddress,
+                    joiningDate = cleanJoiningDate.ifBlank { BanglaFormatters.todayIso() }
+                )
+                savedMember = created
+                currentMembers + created
+            } else {
+                val updatedList = currentMembers.map { existing ->
+                    if (existing.id == editingId) {
+                        val refreshedHash = if (existing.isDefaultPassword || existing.passwordHash.isBlank()) {
+                            PasswordHasher.hashPassword(cleanCode, minLength = 1)
+                        } else {
+                            existing.passwordHash
+                        }
+                        existing.copy(
+                            name = cleanName,
+                            designation = cleanDesignation,
+                            phone = cleanPhone,
+                            depot = cleanDepot,
+                            code = cleanCode,
+                            area = cleanArea,
+                            isActive = isActive,
+                            passwordHash = refreshedHash,
+                            email = cleanEmail,
+                            address = cleanAddress,
+                            joiningDate = cleanJoiningDate
+                        ).also { savedMember = it }
                     } else {
-                        existing.passwordHash
+                        existing
                     }
-                    existing.copy(
-                        name = cleanName,
-                        designation = cleanDesignation,
-                        phone = cleanPhone,
-                        depot = cleanDepot,
-                        code = cleanCode,
-                        area = cleanArea,
-                        isActive = isActive,
-                        passwordHash = refreshedHash,
-                        email = cleanEmail,
-                        address = cleanAddress,
-                        joiningDate = cleanJoiningDate
-                    ).also { savedMember = it }
+                }
+                if (savedMember == null) {
+                    validationFailureMessage = "Member record not found."
+                    currentMembers
                 } else {
-                    existing
+                    updatedList
                 }
             }
         }
-        if (editingId != null && savedMember == null) {
-            val msg = "Member record not found."
-            _controls.update { it.copy(isSaving = false, lastSaveError = msg) }
-            showMessage(msg)
+
+        val failureMsg = validationFailureMessage
+        if (failureMsg != null) {
+            if (!wasAlreadyPending) {
+                cloudSyncPrefs?.clearPendingUpsert(CloudAutoSyncRepository.COL_MEMBERS, syncDocId)
+            }
+            _controls.update { it.copy(isSaving = false, lastSaveError = failureMsg) }
+            showMessage(failureMsg)
             onComplete(false)
             return
         }
-        if (!memberStore.saveAllVerified(updated)) {
+
+        val updated = writeResult.getOrNull()
+        val persistedMember = savedMember
+        if (writeResult.isFailure || updated == null || persistedMember == null) {
+            if (!wasAlreadyPending) {
+                cloudSyncPrefs?.clearPendingUpsert(CloudAutoSyncRepository.COL_MEMBERS, syncDocId)
+            }
             val msg = "Could not save member to device storage. Please try again."
             _controls.update { it.copy(isSaving = false, lastSaveError = msg) }
             showMessage(msg)
             onComplete(false)
             return
         }
+
         _members.value = updated
-        savedMember?.let { m ->
-            cloudSyncPrefs?.markPendingUpsert(
-                CloudAutoSyncRepository.COL_MEMBERS,
-                CloudAutoSyncRepository.sanitizeId(m.id)
-            )
-            pushCloudMutation { upsertMember(m) }
-        }
+        pushCloudMutation { upsertMember(persistedMember) }
         notifyAdminDataChanged()
         _controls.update { it.copy(isSaving = false, lastSaveError = null) }
         showMessage(
@@ -1864,47 +1895,58 @@ class LocalHisabViewModel(
 
     fun toggleMemberActive(memberId: String, isActive: Boolean) {
         if (!isAdminSession) return
+        val syncDocId = CloudAutoSyncRepository.sanitizeId(memberId)
+        val wasAlreadyPending = cloudSyncPrefs?.getPendingUpserts(CloudAutoSyncRepository.COL_MEMBERS)
+            ?.contains(syncDocId) == true
+        cloudSyncPrefs?.markPendingUpsert(CloudAutoSyncRepository.COL_MEMBERS, syncDocId)
+
         var target: Member? = null
-        val updated = _members.value.map { member ->
-            if (member.id == memberId) {
-                member.copy(isActive = isActive).also { target = it }
-            } else {
-                member
+        val writeResult = memberStore.updateAtomic { currentMembers ->
+            currentMembers.map { member ->
+                if (member.id == memberId) {
+                    member.copy(isActive = isActive).also { target = it }
+                } else {
+                    member
+                }
             }
         }
-        if (target == null) return
-        if (!memberStore.saveAllVerified(updated)) {
-            showMessage("Could not update member status in device storage.")
+        val persistedTarget = target
+        val updated = writeResult.getOrNull()
+        if (writeResult.isFailure || updated == null || persistedTarget == null) {
+            if (!wasAlreadyPending) {
+                cloudSyncPrefs?.clearPendingUpsert(CloudAutoSyncRepository.COL_MEMBERS, syncDocId)
+            }
+            if (writeResult.isFailure) {
+                showMessage("Could not update member status in device storage.")
+            }
             return
         }
         _members.value = updated
-        target?.let { m ->
-            cloudSyncPrefs?.markPendingUpsert(
-                CloudAutoSyncRepository.COL_MEMBERS,
-                CloudAutoSyncRepository.sanitizeId(m.id)
-            )
-            pushCloudMutation { upsertMember(m) }
-        }
+        pushCloudMutation { upsertMember(persistedTarget) }
         notifyAdminDataChanged()
     }
 
     fun resetMemberPassword(memberId: String) {
         if (!isAdminSession) return
-        val target = _members.value.firstOrNull { it.id == memberId }
+        val target = _members.value.firstOrNull { it.id == memberId } ?: memberStore.findById(memberId)
         if (target != null && target.code.isBlank()) {
             showMessage("Please set the member Code before resetting the password")
             return
         }
+        val syncDocId = CloudAutoSyncRepository.sanitizeId(memberId)
+        val wasAlreadyPending = cloudSyncPrefs?.getPendingUpserts(CloudAutoSyncRepository.COL_MEMBERS)
+            ?.contains(syncDocId) == true
+        cloudSyncPrefs?.markPendingUpsert(CloudAutoSyncRepository.COL_MEMBERS, syncDocId)
+
         val resetMember = memberStore.resetMemberPasswordToDefault(memberId)
         if (resetMember == null) {
+            if (!wasAlreadyPending) {
+                cloudSyncPrefs?.clearPendingUpsert(CloudAutoSyncRepository.COL_MEMBERS, syncDocId)
+            }
             showMessage("Could not reset member password.")
             return
         }
-        _members.value = _members.value.map { if (it.id == memberId) resetMember else it }
-        cloudSyncPrefs?.markPendingUpsert(
-            CloudAutoSyncRepository.COL_MEMBERS,
-            CloudAutoSyncRepository.sanitizeId(resetMember.id)
-        )
+        _members.value = memberStore.loadAll()
         pushCloudMutation { upsertMember(resetMember) }
         notifyAdminDataChanged()
         showMessage("${resetMember.name}'s password has been reset to '${resetMember.code}'")
@@ -1912,16 +1954,18 @@ class LocalHisabViewModel(
 
     fun deleteMember(member: Member) {
         if (!isAdminSession) return
-        val updated = _members.value.filterNot { it.id == member.id }
-        if (!memberStore.saveAllVerified(updated)) {
+        val syncDocId = CloudAutoSyncRepository.sanitizeId(member.id)
+        cloudSyncPrefs?.markPendingDelete(CloudAutoSyncRepository.COL_MEMBERS, syncDocId)
+        val writeResult = memberStore.updateAtomic { currentMembers ->
+            currentMembers.filterNot { it.id == member.id }
+        }
+        val updated = writeResult.getOrNull()
+        if (writeResult.isFailure || updated == null) {
+            cloudSyncPrefs?.clearPendingDelete(CloudAutoSyncRepository.COL_MEMBERS, syncDocId)
             showMessage("Could not delete member from device storage.")
             return
         }
         _members.value = updated
-        cloudSyncPrefs?.markPendingDelete(
-            CloudAutoSyncRepository.COL_MEMBERS,
-            CloudAutoSyncRepository.sanitizeId(member.id)
-        )
         pushCloudMutation { deleteMember(member.id) }
         notifyAdminDataChanged()
         showMessage("Member deleted")

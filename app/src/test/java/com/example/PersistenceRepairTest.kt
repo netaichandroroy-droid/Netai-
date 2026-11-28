@@ -416,4 +416,93 @@ class PersistenceRepairTest {
         )
         assertEquals(listOf("deleted_remotely"), cacheMerged.map { it.id })
     }
+
+    @Test
+    fun memberListEntry_persistsAcrossPrefsResetVaultRecoveryAndCodeValidation() {
+        val localStore = LocalTransactionStore(context)
+        val memberStore = MemberStore(context)
+        val paymentStore = OnlinePaymentStore(context)
+        val syncPrefs = CloudSyncPrefsStore(context)
+
+        val vm = LocalHisabViewModel(
+            localStore = localStore,
+            memberStore = memberStore,
+            onlinePaymentStore = paymentStore,
+            cloudSyncPrefs = syncPrefs
+        )
+
+        var overlongCodeOk = true
+        vm.saveMember(
+            editingId = null,
+            name = "Test Long Code",
+            designation = "MPO",
+            phone = "01711002233",
+            depot = "Rangpur",
+            isActive = true,
+            code = "C".repeat(55),
+            area = "Sadar"
+        ) { overlongCodeOk = it }
+        assertFalse(overlongCodeOk)
+        assertNotNull(vm.controls.value.lastSaveError)
+        assertTrue(vm.members.value.isEmpty())
+
+        var createdOk = false
+        vm.saveMember(
+            editingId = null,
+            name = "Rahim Mia",
+            designation = "MPO",
+            phone = "01711223344",
+            depot = "Rangpur",
+            isActive = true,
+            email = "rahim@example.com",
+            address = "Rangpur Sadar",
+            joiningDate = "2026-11-28",
+            code = "R-201",
+            area = "Pirgacha"
+        ) { createdOk = it }
+        assertTrue(createdOk)
+        val created = vm.members.value.single()
+        assertEquals("Rahim Mia", created.name)
+        assertEquals("R-201", created.code)
+        assertEquals("Pirgacha", created.area)
+
+        var updatedOk = false
+        vm.saveMember(
+            editingId = created.id,
+            name = "Rahim Mia Updated",
+            designation = "AM",
+            phone = "01811223344",
+            depot = "Dinajpur",
+            isActive = true,
+            email = "rahim2@example.com",
+            address = "Dinajpur Town",
+            joiningDate = "2026-11-28",
+            code = "R-202",
+            area = "Birampur"
+        ) { updatedOk = it }
+        assertTrue(updatedOk)
+
+        // Simulate SharedPreferences wipe or stale empty overwrite while DurableLocalVault holds newer revision
+        context.getSharedPreferences("hisab_members_prefs", Context.MODE_PRIVATE)
+            .edit()
+            .putString("members_json", "[]")
+            .putLong("members_updated_at", 0L)
+            .commit()
+
+        val recoveredList = MemberStore(context).loadAll()
+        assertEquals(1, recoveredList.size)
+        assertEquals("Rahim Mia Updated", recoveredList.single().name)
+        assertEquals("R-202", recoveredList.single().code)
+        assertEquals("Birampur", recoveredList.single().area)
+
+        // Restart ViewModel and confirm member stays loaded
+        val restartedVm = LocalHisabViewModel(
+            localStore = LocalTransactionStore(context),
+            memberStore = MemberStore(context),
+            onlinePaymentStore = OnlinePaymentStore(context),
+            cloudSyncPrefs = CloudSyncPrefsStore(context)
+        )
+        assertEquals(1, restartedVm.members.value.size)
+        assertEquals("Rahim Mia Updated", restartedVm.members.value.single().name)
+    }
 }

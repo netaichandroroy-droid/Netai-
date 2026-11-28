@@ -66,6 +66,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -138,10 +139,13 @@ fun MemberListScreen(
 ) {
     val borderColor = MaterialTheme.colorScheme.outline
 
-    var showEditorSheet by remember { mutableStateOf(false) }
-    var editingMember by remember { mutableStateOf<Member?>(null) }
-    var viewingProfileMember by remember { mutableStateOf<Member?>(null) }
-    var deletingMember by remember { mutableStateOf<Member?>(null) }
+    var showEditorSheet by rememberSaveable { mutableStateOf(false) }
+    var editingMemberId by rememberSaveable { mutableStateOf<String?>(null) }
+    var viewingProfileMemberId by rememberSaveable { mutableStateOf<String?>(null) }
+    var deletingMemberId by rememberSaveable { mutableStateOf<String?>(null) }
+    val editingMember = editingMemberId?.let { id -> members.firstOrNull { it.id == id } }
+    val viewingProfileMember = viewingProfileMemberId?.let { id -> members.firstOrNull { it.id == id } }
+    val deletingMember = deletingMemberId?.let { id -> members.firstOrNull { it.id == id } }
 
     val displayedMembers = remember(members) {
         MemberSalesDuesCalculator.sortMembersByArea(members)
@@ -312,7 +316,7 @@ fun MemberListScreen(
                                             modifier = Modifier
                                                 .width(nameColWidth)
                                                 .fillMaxHeight()
-                                                .clickable { viewingProfileMember = member }
+                                                .clickable { viewingProfileMemberId = member.id }
                                                 .padding(horizontal = 4.dp, vertical = 2.dp)
                                                 .testTag("view_member_profile_${member.id}"),
                                             contentAlignment = Alignment.CenterStart
@@ -388,7 +392,7 @@ fun MemberListScreen(
                                                     .size(26.dp)
                                                     .clip(CircleShape)
                                                     .clickable {
-                                                        editingMember = member
+                                                        editingMemberId = member.id
                                                         showEditorSheet = true
                                                     }
                                                     .testTag("edit_member_${member.id}"),
@@ -405,7 +409,7 @@ fun MemberListScreen(
                                                 modifier = Modifier
                                                     .size(26.dp)
                                                     .clip(CircleShape)
-                                                    .clickable { deletingMember = member }
+                                                    .clickable { deletingMemberId = member.id }
                                                     .testTag("delete_member_${member.id}"),
                                                 contentAlignment = Alignment.Center
                                             ) {
@@ -432,22 +436,21 @@ fun MemberListScreen(
     }
 
     viewingProfileMember?.let { target ->
-        val latest = members.firstOrNull { it.id == target.id } ?: target
         MemberProfileDetailSheet(
-            member = latest,
-            onDismiss = { viewingProfileMember = null },
-            onToggleActive = { checked -> onToggleActive(latest.id, checked) },
+            member = target,
+            onDismiss = { viewingProfileMemberId = null },
+            onToggleActive = { checked -> onToggleActive(target.id, checked) },
             onEdit = {
-                viewingProfileMember = null
-                editingMember = latest
+                viewingProfileMemberId = null
+                editingMemberId = target.id
                 showEditorSheet = true
             },
             onResetPassword = onResetPassword?.let { resetFn ->
-                { resetFn(latest) }
+                { resetFn(target) }
             },
             onDelete = {
-                viewingProfileMember = null
-                deletingMember = latest
+                viewingProfileMemberId = null
+                deletingMemberId = target.id
             }
         )
     }
@@ -457,7 +460,12 @@ fun MemberListScreen(
             editingMember = editingMember,
             isSaving = isSaving,
             externalSaveError = externalSaveError,
-            onDismiss = { if (!isSaving) showEditorSheet = false },
+            onDismiss = {
+                if (!isSaving) {
+                    showEditorSheet = false
+                    editingMemberId = null
+                }
+            },
             onResetPassword = onResetPassword,
             onSave = { editingId, code, name, designation, area, phone, depot, isActive, email, address, joiningDate ->
                 onSaveMember(
@@ -473,7 +481,10 @@ fun MemberListScreen(
                     code,
                     area
                 ) { ok ->
-                    if (ok) showEditorSheet = false
+                    if (ok) {
+                        showEditorSheet = false
+                        editingMemberId = null
+                    }
                 }
             }
         )
@@ -481,7 +492,7 @@ fun MemberListScreen(
 
     deletingMember?.let { target ->
         AlertDialog(
-            onDismissRequest = { deletingMember = null },
+            onDismissRequest = { deletingMemberId = null },
             containerColor = CardSurfaceSolid,
             titleContentColor = GlassTextPrimary,
             textContentColor = GlassTextSecondary,
@@ -491,7 +502,7 @@ fun MemberListScreen(
                 TextButton(
                     onClick = {
                         onDeleteMember(target)
-                        deletingMember = null
+                        deletingMemberId = null
                     },
                     colors = ButtonDefaults.textButtonColors(contentColor = ExpenseCrimson),
                     modifier = Modifier.testTag("confirm_delete_member_button")
@@ -500,7 +511,7 @@ fun MemberListScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { deletingMember = null }) {
+                TextButton(onClick = { deletingMemberId = null }) {
                     Text("Cancel")
                 }
             }
@@ -873,20 +884,21 @@ internal fun MemberEditorModalSheet(
     ) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var code by remember(editingMember) { mutableStateOf(editingMember?.code ?: "") }
-    var name by remember(editingMember) { mutableStateOf(editingMember?.name ?: "") }
-    var designation by remember(editingMember) { mutableStateOf(editingMember?.designation ?: "") }
-    var area by remember(editingMember) { mutableStateOf(editingMember?.area ?: "") }
-    var phone by remember(editingMember) { mutableStateOf(editingMember?.phone ?: "") }
-    var depot by remember(editingMember) { mutableStateOf(editingMember?.depot ?: "") }
-    var email by remember(editingMember) { mutableStateOf(editingMember?.email ?: "") }
-    var address by remember(editingMember) { mutableStateOf(editingMember?.address ?: "") }
-    var joiningDate by remember(editingMember) {
+    val formKey = editingMember?.id ?: "__new_member__"
+    var code by rememberSaveable(formKey) { mutableStateOf(editingMember?.code ?: "") }
+    var name by rememberSaveable(formKey) { mutableStateOf(editingMember?.name ?: "") }
+    var designation by rememberSaveable(formKey) { mutableStateOf(editingMember?.designation ?: "") }
+    var area by rememberSaveable(formKey) { mutableStateOf(editingMember?.area ?: "") }
+    var phone by rememberSaveable(formKey) { mutableStateOf(editingMember?.phone ?: "") }
+    var depot by rememberSaveable(formKey) { mutableStateOf(editingMember?.depot ?: "") }
+    var email by rememberSaveable(formKey) { mutableStateOf(editingMember?.email ?: "") }
+    var address by rememberSaveable(formKey) { mutableStateOf(editingMember?.address ?: "") }
+    var joiningDate by rememberSaveable(formKey) {
         mutableStateOf(editingMember?.joiningDate?.ifBlank { BanglaFormatters.todayIso() } ?: BanglaFormatters.todayIso())
     }
-    var isActive by remember(editingMember) { mutableStateOf(editingMember?.isActive ?: true) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
-    var didAttemptSave by remember(editingMember) { mutableStateOf(false) }
+    var isActive by rememberSaveable(formKey) { mutableStateOf(editingMember?.isActive ?: true) }
+    var errorMessage by remember(formKey) { mutableStateOf<String?>(null) }
+    var didAttemptSave by remember(formKey) { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = { if (!isSaving) onDismiss() },

@@ -498,30 +498,32 @@ class CloudAutoSyncRepository(
                     return@collect
                 }
                 val isFromCache = snapshot.metadata.isFromCache
-                val pendingDeletes = syncPrefs.getPendingDeletes(COL_MEMBERS)
-                val pendingUpserts = syncPrefs.getPendingUpserts(COL_MEMBERS)
                 val confirmedIds = syncPrefs.getConfirmedServerIds(uid, COL_MEMBERS)
                 val remoteIds = LinkedHashSet<String>(snapshot.documents.size)
                 val newlyQueuedIds = LinkedHashSet<String>()
                 synchronized(localWriteLock) {
-                    val existingLocal = memberStore.loadAll()
-                    val existingPhotos = existingLocal.associate { it.id to it.profilePhotoPath }
-                    val remote = snapshot.documents.mapNotNull { doc ->
-                        knownDocIds.add("$COL_MEMBERS/${doc.id}")
-                        remoteIds.add(doc.id)
-                        if (doc.id in pendingDeletes) null else doc.toMemberOrNull(existingPhotos[doc.id].orEmpty())
+                    memberStore.updateAtomic { existingLocal ->
+                        val pendingDeletes = syncPrefs.getPendingDeletes(COL_MEMBERS)
+                        val pendingUpserts = syncPrefs.getPendingUpserts(COL_MEMBERS)
+                        val existingPhotos = existingLocal.associate { it.id to it.profilePhotoPath }
+                        remoteIds.clear()
+                        newlyQueuedIds.clear()
+                        val remote = snapshot.documents.mapNotNull { doc ->
+                            knownDocIds.add("$COL_MEMBERS/${doc.id}")
+                            remoteIds.add(doc.id)
+                            if (doc.id in pendingDeletes) null else doc.toMemberOrNull(existingPhotos[doc.id].orEmpty())
+                        }
+                        mergeRemoteAndLocal(
+                            remote = remote,
+                            local = existingLocal,
+                            idSelector = { sanitizeId(it.id) },
+                            pendingUpserts = pendingUpserts,
+                            pendingDeletes = pendingDeletes,
+                            confirmedServerIds = confirmedIds,
+                            isFromCache = isFromCache,
+                            onDiscoveredUnsyncedLocalId = { newlyQueuedIds.add(it) }
+                        ).sortedBy { it.createdAtMs }
                     }
-                    val merged = mergeRemoteAndLocal(
-                        remote = remote,
-                        local = existingLocal,
-                        idSelector = { sanitizeId(it.id) },
-                        pendingUpserts = pendingUpserts,
-                        pendingDeletes = pendingDeletes,
-                        confirmedServerIds = confirmedIds,
-                        isFromCache = isFromCache,
-                        onDiscoveredUnsyncedLocalId = { newlyQueuedIds.add(it) }
-                    ).sortedBy { it.createdAtMs }
-                    memberStore.saveAll(merged)
                 }
                 newlyQueuedIds.forEach { syncPrefs.markPendingUpsert(COL_MEMBERS, it) }
                 if (!isFromCache) {
