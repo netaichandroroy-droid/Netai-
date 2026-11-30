@@ -1297,7 +1297,14 @@ fun HisabMainApp(
                                             context = context,
                                             uriString = driveState.safDocumentUri,
                                             silent = false,
-                                            emailHint = signedInCloudEmail
+                                            emailHint = signedInCloudEmail,
+                                            onTrashedSafNeedsRelink = if (!driveState.oauthConnected) {
+                                                {
+                                                    driveSafCreateLauncher.launch(GoogleDriveBackupClient.BACKUP_FILE_NAME)
+                                                }
+                                            } else {
+                                                null
+                                            }
                                         )
                                     }
                                     if (driveState.oauthConnected) {

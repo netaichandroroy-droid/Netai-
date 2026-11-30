@@ -66,12 +66,22 @@ fun ensureFirebaseApp(context: Context): FirebaseApp? {
 }
 
 private fun resolveStringResource(context: Context, name: String): String? {
-    val resId = context.resources.getIdentifier(name, "string", context.packageName)
-    if (resId == 0) return null
-    return runCatching { context.getString(resId) }
-        .getOrNull()
-        ?.trim()
-        ?.takeIf { it.isNotEmpty() }
+    val packages = listOfNotNull(
+        context.packageName,
+        context.applicationContext?.packageName,
+        "com.example"
+    ).distinct()
+    for (pkg in packages) {
+        val resId = context.resources.getIdentifier(name, "string", pkg)
+        if (resId != 0) {
+            val value = runCatching { context.getString(resId) }
+                .getOrNull()
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+            if (value != null) return value
+        }
+    }
+    return null
 }
 
 private fun buildFirebaseOptionsFromStrings(context: Context): FirebaseOptions? {
@@ -105,7 +115,7 @@ private fun resolveFirebaseAuthWithError(context: Context): Pair<FirebaseAuth?, 
         Log.e(AUTH_TAG, "Failed to obtain FirebaseAuth: ${t.message}", t)
         val hasAppId = resolveStringResource(context, "google_app_id") != null
         val msg = if (!hasAppId) {
-            "Google Sign-In is not configured in this APK build (missing google-services config)."
+            "Google Sign-In is not configured in this APK build (missing google-services.json). Rebuild with GOOGLE_SERVICES_JSON or FIREBASE_API_KEY configured."
         } else {
             val detail = t.localizedMessage?.trim().orEmpty()
             if (detail.isNotEmpty()) {

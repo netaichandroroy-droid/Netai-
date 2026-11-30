@@ -1,7 +1,14 @@
 package com.example
 
+import android.content.ContentProvider
+import android.content.ContentValues
 import android.content.Context
+import android.database.Cursor
+import android.net.Uri
+import android.os.ParcelFileDescriptor
 import androidx.test.core.app.ApplicationProvider
+import com.example.auth.ensureFirebaseApp
+import com.example.auth.safeFirebaseAuth
 import com.example.data.BackupExporter
 import com.example.data.CloudAutoSyncRepository
 import com.example.data.CloudSyncPrefsStore
@@ -13,6 +20,8 @@ import com.example.data.MemberStore
 import com.example.data.MemberTakaJomaStore
 import com.example.data.MonthlySalesStore
 import com.example.data.OnlinePaymentStore
+import com.example.data.SafDocumentTrashedException
+import java.io.FileNotFoundException
 import com.example.model.AccountType
 import com.example.model.HisabTransaction
 import com.example.model.Member
@@ -35,6 +44,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowContentResolver
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -600,6 +610,154 @@ class GoogleDriveBackupClientTest {
         } finally {
             Dispatchers.resetMain()
         }
+    }
+
+    @Test
+    fun `isTrashedDocumentError detects direct and wrapped trashed exceptions`() {
+        assertTrue(
+            GoogleDriveBackupClient.isTrashedDocumentError(
+                IllegalStateException("Cannot write trashed document")
+            )
+        )
+        assertTrue(
+            GoogleDriveBackupClient.isTrashedDocumentError(
+                RuntimeException("Open failed", FileNotFoundException("Document is in the trash"))
+            )
+        )
+        assertTrue(
+            GoogleDriveBackupClient.isTrashedDocumentError(
+                SafDocumentTrashedException("Trashed")
+            )
+        )
+        assertFalse(
+            GoogleDriveBackupClient.isTrashedDocumentError(
+                IllegalStateException("Permission denied")
+            )
+        )
+        assertFalse(GoogleDriveBackupClient.isTrashedDocumentError(null))
+    }
+
+    @Test
+    fun `trashed SAF document clears stale link preserves pending flag and invokes relink callback`() {
+        val dispatcher = StandardTestDispatcher()
+        Dispatchers.setMain(dispatcher)
+        try {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val authority = "com.example.test.trasheddrive"
+            val trashedUri = "content://$authority/document/trashed_backup"
+            val provider = object : ContentProvider() {
+                override fun onCreate(): Boolean = true
+                override fun query(
+                    uri: Uri,
+                    projection: Array<out String>?,
+                    selection: String?,
+                    selectionArgs: Array<out String>?,
+                    sortOrder: String?
+                ): Cursor? = null
+                override fun getType(uri: Uri): String = "application/json"
+                override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+                override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
+                override fun update(
+                    uri: Uri,
+                    values: ContentValues?,
+                    selection: String?,
+                    selectionArgs: Array<out String>?
+                ): Int = 0
+                override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
+                    throw FileNotFoundException("Cannot write trashed document")
+                }
+            }
+            val providerInfo = android.content.pm.ProviderInfo().apply {
+                this.authority = authority
+                packageName = context.packageName
+                exported = true
+            }
+            provider.attachInfo(context, providerInfo)
+            ShadowContentResolver.registerProviderInternal(authority, provider)
+
+            val txStore = LocalTransactionStore(context)
+            val memberStore = MemberStore(context)
+            val takaJomaStore = MemberTakaJomaStore(context)
+            val salesStore = MonthlySalesStore(context)
+            val paymentStore = OnlinePaymentStore(context)
+            val driveStore = GoogleDriveBackupStore(context)
+
+            memberStore.saveAll(
+                listOf(
+                    Member(
+                        id = "m_trash_1",
+                        name = "Rafiqul",
+                        designation = "MPO",
+                        phone = "01711111111",
+                        depot = "Rangpur",
+                        code = "R1",
+                        isActive = true
+                    )
+                )
+            )
+            driveStore.saveSafDocument(
+                uriString = trashedUri,
+                displayName = "rafiqul-hisab-full-backup.json"
+            )
+
+            // Direct writeJsonToSafUri must fail fast with SafDocumentTrashedException
+            val directRes = GoogleDriveBackupClient.writeJsonToSafUri(context, trashedUri, "{}")
+            assertTrue(directRes.isFailure)
+            val directErr = directRes.exceptionOrNull()
+            assertTrue(
+                "Expected SafDocumentTrashedException but got $directErr (${directErr?.message})",
+                directErr is SafDocumentTrashedException
+            )
+
+            val adminVm = LocalHisabViewModel(
+                localStore = txStore,
+                memberStore = memberStore,
+                onlinePaymentStore = paymentStore,
+                takaJomaStore = takaJomaStore,
+                monthlySalesStore = salesStore,
+                driveBackupStore = driveStore
+            )
+            assertEquals(trashedUri, adminVm.driveState.value.safDocumentUri)
+
+            var relinkPromptCount = 0
+            adminVm.backupAllToSafUri(
+                context = context,
+                uriString = trashedUri,
+                silent = false,
+                onTrashedSafNeedsRelink = { relinkPromptCount += 1 }
+            )
+
+            val deadline = System.currentTimeMillis() + 5_000L
+            while (System.currentTimeMillis() < deadline) {
+                dispatcher.scheduler.advanceUntilIdle()
+                if (relinkPromptCount > 0 && !adminVm.driveState.value.isSyncing && adminVm.driveState.value.safDocumentUri.isEmpty()) {
+                    break
+                }
+                Thread.sleep(15)
+            }
+            dispatcher.scheduler.advanceUntilIdle()
+
+            assertEquals(1, relinkPromptCount)
+            assertEquals("", adminVm.driveState.value.safDocumentUri)
+            assertFalse(adminVm.driveState.value.isConnected)
+            assertFalse(adminVm.driveState.value.isSyncing)
+            assertEquals("", driveStore.loadStatus().safDocumentUri)
+            assertTrue(driveStore.isBackupPending())
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun `firebase app and google sign in web client id initialize from google-services resources`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val app = ensureFirebaseApp(context)
+        assertNotNull("FirebaseApp should initialize from compiled google-services resources", app)
+        val auth = safeFirebaseAuth(context)
+        assertNotNull("FirebaseAuth should be available when google-services resources exist", auth)
+        val webClientIdRes = context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
+        assertTrue("default_web_client_id must be compiled from google-services.json", webClientIdRes != 0)
+        assertTrue(context.getString(webClientIdRes).isNotBlank())
     }
 }
 

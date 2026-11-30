@@ -51,17 +51,97 @@ jobs:
       - name: Prepare Google Services & Secrets Configuration
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+          FIREBASE_API_KEY: ${{ secrets.FIREBASE_API_KEY }}
+          GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
         run: |
           if [ -n "$GOOGLE_SERVICES_JSON" ]; then
-            if printf '%s' "$GOOGLE_SERVICES_JSON" | grep -q "com.aistudio.hisabkhata.rkxmzp" && \
-               printf '%s' "$GOOGLE_SERVICES_JSON" | grep -qi "14e5a1119d400107c447012e58a251c1df879df5"; then
-              printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
-            else
-              echo "WARNING: secrets.GOOGLE_SERVICES_JSON does not match package/SHA1; keeping repository app/google-services.json."
+            python3 - <<'PY'
+          import json, os
+          raw = os.environ.get("GOOGLE_SERVICES_JSON", "").strip()
+          try:
+              data = json.loads(raw)
+              if isinstance(data, dict) and data.get("project_info") and data.get("client"):
+                  with open("app/google-services.json", "w", encoding="utf-8") as f:
+                      json.dump(data, f, indent=2)
+                  print("Wrote app/google-services.json from secrets.GOOGLE_SERVICES_JSON.")
+              else:
+                  print("WARNING: secrets.GOOGLE_SERVICES_JSON JSON is incomplete.")
+          except Exception as e:
+              print(f"WARNING: Could not parse secrets.GOOGLE_SERVICES_JSON: {e}")
+          PY
+          elif [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | tr -d '[:space:]' | base64 -d > app/google-services.json
+            echo "Wrote app/google-services.json from secrets.GOOGLE_SERVICES_JSON_BASE64."
+          fi
+
+          if [ ! -f app/google-services.json ]; then
+            EFFECTIVE_API_KEY="${FIREBASE_API_KEY:-$GOOGLE_API_KEY}"
+            if [ -n "$EFFECTIVE_API_KEY" ]; then
+              python3 - <<'PY'
+          import json, os
+          api_key = (os.environ.get("FIREBASE_API_KEY") or os.environ.get("GOOGLE_API_KEY") or "").strip()
+          payload = {
+              "project_info": {
+                  "project_number": "634436296331",
+                  "project_id": "gen-lang-client-0295774042",
+                  "storage_bucket": "gen-lang-client-0295774042.firebasestorage.app"
+              },
+              "client": [
+                  {
+                      "client_info": {
+                          "mobilesdk_app_id": "1:634436296331:android:5f746335c0f3b1e577be8e",
+                          "android_client_info": {
+                              "package_name": "com.aistudio.hisabkhata.rkxmzp"
+                          }
+                      },
+                      "oauth_client": [
+                          {
+                              "client_id": "634436296331-d3fd9bnd12fdgc3kd32246iki9vr33nk.apps.googleusercontent.com",
+                              "client_type": 1,
+                              "android_info": {
+                                  "package_name": "com.aistudio.hisabkhata.rkxmzp",
+                                  "certificate_hash": "14e5a1119d400107c447012e58a251c1df879df5"
+                              }
+                          },
+                          {
+                              "client_id": "634436296331-hu5a4n63i6lgrqtn04pufh91b58jum9l.apps.googleusercontent.com",
+                              "client_type": 1,
+                              "android_info": {
+                                  "package_name": "com.aistudio.hisabkhata.rkxmzp",
+                                  "certificate_hash": "d53eb5bfd3cabf4819b27f33f073651bcc249526"
+                              }
+                          },
+                          {
+                              "client_id": "634436296331-2rj0kujdmlo1ch13165jb9hbqqpogl1v.apps.googleusercontent.com",
+                              "client_type": 3
+                          }
+                      ],
+                      "api_key": [{"current_key": api_key}],
+                      "services": {
+                          "appinvite_service": {
+                              "other_platform_oauth_client": [
+                                  {
+                                      "client_id": "634436296331-2rj0kujdmlo1ch13165jb9hbqqpogl1v.apps.googleusercontent.com",
+                                      "client_type": 3
+                                  }
+                              ]
+                          }
+                      }
+                  }
+              ],
+              "configuration_version": "1"
+          }
+          with open("app/google-services.json", "w", encoding="utf-8") as f:
+              json.dump(payload, f, indent=2)
+          print("Generated app/google-services.json from secrets.FIREBASE_API_KEY.")
+          PY
             fi
           fi
+
           if [ ! -f app/google-services.json ]; then
-            echo "WARNING: app/google-services.json is missing; proceeding with MissingGoogleServicesStrategy.WARN."
+            echo "::error::app/google-services.json is missing. Add GOOGLE_SERVICES_JSON or FIREBASE_API_KEY in GitHub Repo Settings -> Secrets and variables -> Actions so Google Sign-In works in the built APK."
+            exit 1
           fi
           if [ ! -f .env.example ]; then
             echo "# Secrets Gradle Plugin defaults" > .env.example

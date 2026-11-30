@@ -40,6 +40,11 @@ data class SafPermissionStatus(
 
 class DriveUnauthorizedException(message: String) : IllegalStateException(message)
 
+class SafDocumentTrashedException(
+    message: String,
+    cause: Throwable? = null
+) : IllegalStateException(message, cause)
+
 sealed interface DriveTokenResult {
     data class Success(val accessToken: String, val accountEmail: String) : DriveTokenResult
     data class NeedsConsent(val intent: Intent, val accountEmail: String) : DriveTokenResult
@@ -211,8 +216,8 @@ object GoogleDriveBackupClient {
             if (findErr is DriveUnauthorizedException) {
                 throw findErr
             }
-            val existingId = knownFileId?.trim()?.takeIf { it.isNotEmpty() }
-                ?: findRes.getOrNull()?.id
+            val existingId = findRes.getOrNull()?.id
+                ?: knownFileId?.trim()?.takeIf { it.isNotEmpty() }
 
             if (existingId != null) {
                 val patchResult = uploadMultipart(
@@ -291,9 +296,9 @@ object GoogleDriveBackupClient {
                 .build()
 
             val url = if (fileId.isNullOrBlank()) {
-                "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,modifiedTime"
+                "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,modifiedTime,trashed"
             } else {
-                "https://www.googleapis.com/upload/drive/v3/files/$fileId?uploadType=multipart&fields=id,name,modifiedTime"
+                "https://www.googleapis.com/upload/drive/v3/files/$fileId?uploadType=multipart&fields=id,name,modifiedTime,trashed"
             }
 
             val builder = Request.Builder()
@@ -311,6 +316,9 @@ object GoogleDriveBackupClient {
                     throw buildDriveException(response.code, body)
                 }
                 val obj = JSONObject(body)
+                if (!fileId.isNullOrBlank() && obj.optBoolean("trashed", false)) {
+                    throw IllegalStateException("Target Google Drive file is in Trash.")
+                }
                 DriveFileMeta(
                     id = obj.getString("id"),
                     name = obj.optString("name", BACKUP_FILE_NAME),
@@ -404,6 +412,29 @@ object GoogleDriveBackupClient {
         return name.ifBlank { BACKUP_FILE_NAME }
     }
 
+    fun isTrashedDocumentError(error: Throwable?): Boolean {
+        var curr: Throwable? = error
+        val seen = HashSet<Throwable>()
+        while (curr != null && seen.add(curr)) {
+            if (curr is SafDocumentTrashedException) return true
+            val msg = curr.message.orEmpty().lowercase()
+            if (msg.contains("trashed") || msg.contains("in the trash")) {
+                return true
+            }
+            curr = curr.cause
+        }
+        return false
+    }
+
+    private fun throwIfTrashedDocumentError(error: Throwable) {
+        if (isTrashedDocumentError(error)) {
+            throw SafDocumentTrashedException(
+                "The linked Google Drive file was moved to Trash and cannot be written. Please choose a new Drive file.",
+                error
+            )
+        }
+    }
+
     fun writeJsonToSafUri(
         context: Context,
         uriString: String,
@@ -423,7 +454,10 @@ object GoogleDriveBackupClient {
             // and verify the target actually contains valid non-empty JSON after closing.
             for (mode in listOf("wt", "rwt")) {
                 val pfd = runCatching { resolver.openFileDescriptor(uri, mode) }
-                    .onFailure { lastError = it }
+                    .onFailure {
+                        throwIfTrashedDocumentError(it)
+                        lastError = it
+                    }
                     .getOrNull()
                 if (pfd != null) {
                     val ok = try {
@@ -434,6 +468,7 @@ object GoogleDriveBackupClient {
                         }
                         verifySafWrittenContent(resolver, uri, jsonPayload, expectedBackup)
                     } catch (e: Throwable) {
+                        throwIfTrashedDocumentError(e)
                         lastError = e
                         false
                     }
@@ -447,7 +482,10 @@ object GoogleDriveBackupClient {
             if (!verifiedWrite) {
                 for (mode in listOf("wt", "rwt")) {
                     val stream = runCatching { resolver.openOutputStream(uri, mode) }
-                        .onFailure { lastError = it }
+                        .onFailure {
+                            throwIfTrashedDocumentError(it)
+                            lastError = it
+                        }
                         .getOrNull()
                     if (stream != null) {
                         val ok = try {
@@ -458,6 +496,7 @@ object GoogleDriveBackupClient {
                             }
                             verifySafWrittenContent(resolver, uri, jsonPayload, expectedBackup)
                         } catch (e: Throwable) {
+                            throwIfTrashedDocumentError(e)
                             lastError = e
                             false
                         }
@@ -471,7 +510,10 @@ object GoogleDriveBackupClient {
 
             if (!verifiedWrite) {
                 val pfd = runCatching { resolver.openFileDescriptor(uri, "w") }
-                    .onFailure { lastError = it }
+                    .onFailure {
+                        throwIfTrashedDocumentError(it)
+                        lastError = it
+                    }
                     .getOrNull()
                 if (pfd != null) {
                     val ok = try {
@@ -483,6 +525,7 @@ object GoogleDriveBackupClient {
                         }
                         verifySafWrittenContent(resolver, uri, jsonPayload, expectedBackup)
                     } catch (e: Throwable) {
+                        throwIfTrashedDocumentError(e)
                         lastError = e
                         false
                     }
@@ -496,7 +539,10 @@ object GoogleDriveBackupClient {
                 for (mode in listOf("w", "")) {
                     val stream = runCatching {
                         if (mode.isEmpty()) resolver.openOutputStream(uri) else resolver.openOutputStream(uri, mode)
-                    }.onFailure { lastError = it }.getOrNull()
+                    }.onFailure {
+                        throwIfTrashedDocumentError(it)
+                        lastError = it
+                    }.getOrNull()
                     if (stream != null) {
                         val ok = try {
                             stream.use { out ->
@@ -507,6 +553,7 @@ object GoogleDriveBackupClient {
                             }
                             verifySafWrittenContent(resolver, uri, jsonPayload, expectedBackup)
                         } catch (e: Throwable) {
+                            throwIfTrashedDocumentError(e)
                             lastError = e
                             false
                         }
@@ -519,6 +566,7 @@ object GoogleDriveBackupClient {
             }
 
             if (!verifiedWrite) {
+                lastError?.let { throwIfTrashedDocumentError(it) }
                 throw (lastError ?: IllegalStateException(
                     "Could not verify write to Google Drive file. Please relink the file."
                 ))
@@ -590,17 +638,27 @@ object GoogleDriveBackupClient {
         uriString: String
     ): Result<Pair<String, String>> {
         return runCatching {
-            val uri = uriString.toUri()
-            val resolver = context.applicationContext.contentResolver
-            val rawText = resolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
-                it.readText()
-            } ?: throw IllegalStateException("Could not read the Google Drive file.")
-            val text = rawText.removePrefix("\uFEFF")
-            if (text.isBlank()) {
-                throw IllegalStateException("The selected Google Drive file is empty.")
+            try {
+                val uri = uriString.toUri()
+                val resolver = context.applicationContext.contentResolver
+                val rawText = resolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
+                    it.readText()
+                } ?: throw IllegalStateException("Could not read the Google Drive file.")
+                val text = rawText.removePrefix("\uFEFF")
+                if (text.isBlank()) {
+                    throw IllegalStateException("The selected Google Drive file is empty.")
+                }
+                val displayName = resolveSafDisplayName(context, uri)
+                displayName to text
+            } catch (e: Throwable) {
+                if (isTrashedDocumentError(e)) {
+                    throw SafDocumentTrashedException(
+                        "The linked Google Drive file is in Trash. Please select or link a new Drive file.",
+                        e
+                    )
+                }
+                throw e
             }
-            val displayName = resolveSafDisplayName(context, uri)
-            displayName to text
         }
     }
 

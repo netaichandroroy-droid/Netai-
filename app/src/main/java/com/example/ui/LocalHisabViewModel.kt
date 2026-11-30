@@ -1592,11 +1592,32 @@ class LocalHisabViewModel(
         }
     }
 
+    private fun handleTrashedSafUri(appContext: Context, uriString: String) {
+        GoogleDriveBackupClient.releaseSafPermission(appContext, uriString)
+        driveBackupStore?.clearSafDocument()
+        driveBackupStore?.markBackupPending()
+        _driveState.update { state ->
+            val clearingCurrent = state.safDocumentUri.isBlank() || state.safDocumentUri == uriString
+            if (!clearingCurrent) {
+                state.copy(isSyncing = false)
+            } else {
+                state.copy(
+                    isConnected = state.oauthConnected,
+                    safDocumentUri = "",
+                    safDisplayName = "",
+                    isSyncing = false,
+                    needsReauth = state.oauthConnected && state.needsReauth
+                )
+            }
+        }
+    }
+
     fun backupAllToSafUri(
         context: Context,
         uriString: String,
         silent: Boolean = false,
-        emailHint: String = ""
+        emailHint: String = "",
+        onTrashedSafNeedsRelink: (() -> Unit)? = null
     ) {
         if (!isAdminSession || uriString.isBlank()) return
         val appContext = context.applicationContext
@@ -1642,6 +1663,19 @@ class LocalHisabViewModel(
                 }
             },
             onFailure = { err ->
+                if (GoogleDriveBackupClient.isTrashedDocumentError(err)) {
+                    handleTrashedSafUri(appContext, uriString)
+                    syncPersistedDriveConfigToCloud()
+                    if (!silent) {
+                        showMessage("Linked Google Drive file was moved to Trash. Please save a new Drive backup file.")
+                        if (onTrashedSafNeedsRelink != null) {
+                            viewModelScope.launch {
+                                onTrashedSafNeedsRelink()
+                            }
+                        }
+                    }
+                    return@enqueueSafBackup
+                }
                 val isPermissionIssue = err is SecurityException ||
                     err.message?.contains("denied", ignoreCase = true) == true ||
                     err.message?.contains("permission", ignoreCase = true) == true ||
@@ -1711,14 +1745,19 @@ class LocalHisabViewModel(
                     _driveState.update { it.copy(isSyncing = false, needsReauth = false) }
                 }
             }.onFailure { err ->
-                val isPermissionIssue = err is SecurityException ||
-                    err.message?.contains("permission", ignoreCase = true) == true ||
-                    err.message?.contains("denied", ignoreCase = true) == true
-                _driveState.update {
-                    it.copy(
-                        isSyncing = false,
-                        needsReauth = it.needsReauth || isPermissionIssue
-                    )
+                if (GoogleDriveBackupClient.isTrashedDocumentError(err)) {
+                    handleTrashedSafUri(appContext, safUri)
+                    syncPersistedDriveConfigToCloud()
+                } else {
+                    val isPermissionIssue = err is SecurityException ||
+                        err.message?.contains("permission", ignoreCase = true) == true ||
+                        err.message?.contains("denied", ignoreCase = true) == true
+                    _driveState.update {
+                        it.copy(
+                            isSyncing = false,
+                            needsReauth = it.needsReauth || isPermissionIssue
+                        )
+                    }
                 }
             }
         }
@@ -1794,8 +1833,18 @@ class LocalHisabViewModel(
                     }
                 }
             }.onFailure { err ->
-                _driveState.update { it.copy(isSyncing = false) }
-                showMessage(err.localizedMessage ?: "Failed to restore from Google Drive file")
+                if (GoogleDriveBackupClient.isTrashedDocumentError(err)) {
+                    if (uriString == _driveState.value.safDocumentUri) {
+                        handleTrashedSafUri(appContext, uriString)
+                        syncPersistedDriveConfigToCloud()
+                    } else {
+                        _driveState.update { it.copy(isSyncing = false) }
+                    }
+                    showMessage("The selected Google Drive file is in Trash. Please select or link an active backup file.")
+                } else {
+                    _driveState.update { it.copy(isSyncing = false) }
+                    showMessage(err.localizedMessage ?: "Failed to restore from Google Drive file")
+                }
             }
         }
     }
