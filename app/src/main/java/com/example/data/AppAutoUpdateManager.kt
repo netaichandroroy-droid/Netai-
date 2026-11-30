@@ -82,7 +82,8 @@ data class AppUpdateUiState(
         const val GITHUB_LATEST_RELEASE_API_URL =
             "https://api.github.com/repos/$GITHUB_OWNER/$GITHUB_REPO/releases/latest"
         const val GITHUB_RELEASES_LIST_API_URL =
-            "https://api.github.com/repos/$GITHUB_OWNER/$GITHUB_REPO/releases?per_page=1"
+            "https://api.github.com/repos/$GITHUB_OWNER/$GITHUB_REPO/releases?per_page=10"
+        const val RESUME_GITHUB_CHECK_COOLDOWN_MS = 120_000L
     }
 }
 
@@ -96,19 +97,64 @@ object GitHubReleaseParser {
     fun parseReleaseResponse(rawJson: String): GitHubReleaseInfo? {
         val trimmed = rawJson.trim()
         if (trimmed.isEmpty()) return null
-
+        if (trimmed.startsWith("[")) {
+            return parseReleasesResponse(trimmed)
+        }
         val obj = runCatching {
+            if (trimmed.startsWith("{")) JSONObject(trimmed) else null
+        }.getOrNull() ?: return null
+        return parseReleaseObject(obj)
+    }
+
+    fun parseReleasesResponse(rawJson: String): GitHubReleaseInfo? {
+        val trimmed = rawJson.trim()
+        if (trimmed.isEmpty()) return null
+        val candidates = runCatching {
             when {
                 trimmed.startsWith("[") -> {
                     val arr = JSONArray(trimmed)
-                    if (arr.length() == 0) return null
-                    arr.optJSONObject(0)
+                    buildList {
+                        for (i in 0 until arr.length()) {
+                            val item = arr.optJSONObject(i) ?: continue
+                            parseReleaseObject(item)?.let(::add)
+                        }
+                    }
                 }
-                trimmed.startsWith("{") -> JSONObject(trimmed)
-                else -> null
+                trimmed.startsWith("{") -> listOfNotNull(parseReleaseObject(JSONObject(trimmed)))
+                else -> emptyList()
             }
-        }.getOrNull() ?: return null
+        }.getOrDefault(emptyList())
+        return selectHighestRelease(candidates)
+    }
 
+    fun selectHighestRelease(candidates: List<GitHubReleaseInfo>): GitHubReleaseInfo? {
+        if (candidates.isEmpty()) return null
+        return candidates.maxWithOrNull { a, b -> compareReleasePriority(a, b) }
+    }
+
+    private fun compareReleasePriority(a: GitHubReleaseInfo, b: GitHubReleaseInfo): Int {
+        val aHasApk = !a.apkDownloadUrl.isNullOrBlank()
+        val bHasApk = !b.apkDownloadUrl.isNullOrBlank()
+        if (aHasApk != bHasApk) {
+            return if (aHasApk) 1 else -1
+        }
+        val aCode = a.versionCode ?: -1
+        val bCode = b.versionCode ?: -1
+        if (aCode != bCode) {
+            return aCode.compareTo(bCode)
+        }
+        val aParts = parseVersionParts(a.versionName)
+        val bParts = parseVersionParts(b.versionName)
+        val maxLen = maxOf(aParts.size, bParts.size)
+        for (i in 0 until maxLen) {
+            val av = aParts.getOrElse(i) { 0 }
+            val bv = bParts.getOrElse(i) { 0 }
+            if (av != bv) return av.compareTo(bv)
+        }
+        return 0
+    }
+
+    private fun parseReleaseObject(obj: JSONObject): GitHubReleaseInfo? {
         if (obj.optBoolean("draft", false)) return null
 
         val tagName = obj.optString("tag_name", "").trim()
@@ -236,15 +282,32 @@ class AppAutoUpdateController(context: Context) {
 
     private var listenerRegistered = false
 
+    private val initialVersionInfo = getInstalledVersionInfo()
     private val _state = MutableStateFlow(
         AppUpdateUiState(
             autoUpdateEnabled = prefs.isAutoUpdateEnabled(),
-            currentVersionName = BuildConfig.VERSION_NAME,
-            currentVersionCode = BuildConfig.VERSION_CODE,
+            currentVersionName = initialVersionInfo.second,
+            currentVersionCode = initialVersionInfo.first,
             lastCheckedAtMs = prefs.getLastCheckedAtMs()
         )
     )
     val state: StateFlow<AppUpdateUiState> = _state.asStateFlow()
+
+    private fun getInstalledVersionInfo(): Pair<Int, String> {
+        return runCatching {
+            val info = appContext.packageManager.getPackageInfo(appContext.packageName, 0)
+            val code = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                info.longVersionCode.toInt()
+            } else {
+                @Suppress("DEPRECATION")
+                info.versionCode
+            }
+            val name = info.versionName?.takeIf { it.isNotBlank() } ?: BuildConfig.VERSION_NAME
+            code to name
+        }.getOrElse {
+            BuildConfig.VERSION_CODE to BuildConfig.VERSION_NAME
+        }
+    }
 
     private val installStateListener = InstallStateUpdatedListener { installState ->
         when (installState.installStatus()) {
@@ -438,6 +501,7 @@ class AppAutoUpdateController(context: Context) {
     private fun checkGitHubRelease() {
         activeGitHubCheckJob?.cancel()
         activeGitHubCheckJob = controllerScope.launch {
+            val (installedCode, installedName) = getInstalledVersionInfo()
             val result = withContext(Dispatchers.IO) {
                 fetchLatestGitHubRelease()
             }
@@ -448,8 +512,8 @@ class AppAutoUpdateController(context: Context) {
                 is GitHubCheckResult.Found -> {
                     val release = result.release
                     val isNewer = GitHubReleaseParser.isNewerRelease(
-                        currentVersionCode = BuildConfig.VERSION_CODE,
-                        currentVersionName = BuildConfig.VERSION_NAME,
+                        currentVersionCode = installedCode,
+                        currentVersionName = installedName,
                         remoteVersionCode = release.versionCode,
                         remoteVersionName = release.versionName
                     )
@@ -460,6 +524,8 @@ class AppAutoUpdateController(context: Context) {
                         val targetDownloadUrl = release.apkDownloadUrl ?: release.htmlUrl
                         _state.update {
                             it.copy(
+                                currentVersionCode = installedCode,
+                                currentVersionName = installedName,
                                 status = AppUpdateStatus.UPDATE_AVAILABLE,
                                 availableVersionCode = release.versionCode,
                                 availableVersionName = release.versionName ?: release.tagName,
@@ -474,6 +540,8 @@ class AppAutoUpdateController(context: Context) {
                     } else {
                         _state.update {
                             it.copy(
+                                currentVersionCode = installedCode,
+                                currentVersionName = installedName,
                                 status = AppUpdateStatus.UP_TO_DATE,
                                 availableVersionCode = null,
                                 availableVersionName = null,
@@ -482,7 +550,7 @@ class AppAutoUpdateController(context: Context) {
                                 releaseNotes = release.summary,
                                 isGitHubUpdate = false,
                                 lastCheckedAtMs = now,
-                                statusMessage = "App is up to date (v${BuildConfig.VERSION_NAME}, Build ${BuildConfig.VERSION_CODE})."
+                                statusMessage = "App is up to date (v$installedName, Build $installedCode)."
                             )
                         }
                     }
@@ -491,6 +559,8 @@ class AppAutoUpdateController(context: Context) {
                 GitHubCheckResult.NoReleaseYet -> {
                     _state.update {
                         it.copy(
+                            currentVersionCode = installedCode,
+                            currentVersionName = installedName,
                             status = AppUpdateStatus.PLAY_UNAVAILABLE,
                             availableVersionCode = null,
                             availableVersionName = null,
@@ -507,6 +577,8 @@ class AppAutoUpdateController(context: Context) {
                 is GitHubCheckResult.Failed -> {
                     _state.update {
                         it.copy(
+                            currentVersionCode = installedCode,
+                            currentVersionName = installedName,
                             status = AppUpdateStatus.ERROR,
                             lastCheckedAtMs = now,
                             statusMessage = result.message
@@ -519,39 +591,40 @@ class AppAutoUpdateController(context: Context) {
 
     private fun fetchLatestGitHubRelease(): GitHubCheckResult {
         return try {
-            val latestResponse = executeGitHubGet(AppUpdateUiState.GITHUB_LATEST_RELEASE_API_URL)
-            if (latestResponse.code == 200 && latestResponse.body != null) {
-                val parsed = GitHubReleaseParser.parseReleaseResponse(latestResponse.body)
-                return if (parsed != null) {
-                    GitHubCheckResult.Found(parsed)
-                } else {
-                    GitHubCheckResult.NoReleaseYet
-                }
+            val candidates = mutableListOf<GitHubReleaseInfo>()
+            val listResponse = runCatching {
+                executeGitHubGet(AppUpdateUiState.GITHUB_RELEASES_LIST_API_URL)
+            }.getOrNull()
+            if (listResponse != null && listResponse.code == 200 && listResponse.body != null) {
+                GitHubReleaseParser.parseReleasesResponse(listResponse.body)?.let(candidates::add)
             }
 
-            if (latestResponse.code == 404) {
-                val listResponse = executeGitHubGet(AppUpdateUiState.GITHUB_RELEASES_LIST_API_URL)
-                if (listResponse.code == 200 && listResponse.body != null) {
-                    val parsed = GitHubReleaseParser.parseReleaseResponse(listResponse.body)
-                    return if (parsed != null) {
-                        GitHubCheckResult.Found(parsed)
-                    } else {
-                        GitHubCheckResult.NoReleaseYet
-                    }
-                }
-                if (listResponse.code == 404) {
-                    return GitHubCheckResult.NoReleaseYet
-                }
+            val latestResponse = runCatching {
+                executeGitHubGet(AppUpdateUiState.GITHUB_LATEST_RELEASE_API_URL)
+            }.getOrNull()
+            if (latestResponse != null && latestResponse.code == 200 && latestResponse.body != null) {
+                GitHubReleaseParser.parseReleaseResponse(latestResponse.body)?.let(candidates::add)
+            }
+
+            val best = GitHubReleaseParser.selectHighestRelease(candidates)
+            if (best != null) {
+                return GitHubCheckResult.Found(best)
+            }
+
+            val statusCode = listResponse?.code ?: latestResponse?.code
+            if (statusCode == 200 || statusCode == 404) {
+                return GitHubCheckResult.NoReleaseYet
+            }
+            if (statusCode == 403) {
                 return GitHubCheckResult.Failed(
-                    "GitHub update check returned HTTP ${listResponse.code}. Tap App Link to check Releases."
+                    "GitHub API rate limit reached. Tap App Link to download from GitHub Releases."
                 )
             }
-
             GitHubCheckResult.Failed(
-                if (latestResponse.code == 403) {
-                    "GitHub API rate limit reached. Tap App Link to download from GitHub Releases."
+                if (statusCode != null) {
+                    "GitHub update check returned HTTP $statusCode. Please try again."
                 } else {
-                    "GitHub update check returned HTTP ${latestResponse.code}. Please try again."
+                    "Could not reach GitHub updates. Check your internet connection and tap Check for Update."
                 }
             )
         } catch (err: Exception) {
@@ -583,7 +656,23 @@ class AppAutoUpdateController(context: Context) {
         activity: Activity? = null,
         updateLauncher: ActivityResultLauncher<IntentSenderRequest>? = null
     ) {
-        if (!isInstalledFromPlayStore()) return
+        if (!isInstalledFromPlayStore()) {
+            val (installedCode, installedName) = getInstalledVersionInfo()
+            _state.update {
+                it.copy(
+                    currentVersionCode = installedCode,
+                    currentVersionName = installedName
+                )
+            }
+            val now = System.currentTimeMillis()
+            if (prefs.isAutoUpdateEnabled() &&
+                _state.value.status != AppUpdateStatus.CHECKING &&
+                now - prefs.getLastCheckedAtMs() >= AppUpdateUiState.RESUME_GITHUB_CHECK_COOLDOWN_MS
+            ) {
+                checkGitHubRelease()
+            }
+            return
+        }
         val manager = appUpdateManager ?: return
         runCatching {
             manager.appUpdateInfo.addOnSuccessListener { info ->

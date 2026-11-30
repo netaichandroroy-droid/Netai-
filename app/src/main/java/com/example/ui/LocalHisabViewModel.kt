@@ -26,6 +26,7 @@ import com.example.data.CloudSyncPrefsStore
 import com.example.data.CloudSyncUiState
 import com.example.data.DriveBackupCoordinator
 import com.example.data.DriveUnauthorizedException
+import com.example.data.FirestoreErrorCategory
 import com.example.data.GoogleDriveBackupClient
 import com.example.data.GoogleDriveBackupStatus
 import com.example.data.GoogleDriveBackupStore
@@ -35,6 +36,7 @@ import com.example.data.MemberStore
 import com.example.data.MemberTakaJomaStore
 import com.example.data.MonthlySalesStore
 import com.example.data.OnlinePaymentStore
+import com.example.data.classifyFirestoreError
 import com.example.model.AccountType
 import com.example.model.AreaManagerRoleFilter
 import com.example.model.AsmNameReportScope
@@ -61,6 +63,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
 
 enum class HisabTab(val label: String) {
@@ -381,6 +384,45 @@ class LocalHisabViewModel(
         }
     }
 
+    private sealed interface CloudWriteOutcome {
+        data object NotActive : CloudWriteOutcome
+        data object Confirmed : CloudWriteOutcome
+        data class QueuedOffline(val message: String) : CloudWriteOutcome
+        data class Rejected(val message: String) : CloudWriteOutcome
+    }
+
+    private suspend fun awaitCloudWrite(
+        block: suspend CloudAutoSyncRepository.() -> Result<Unit>
+    ): CloudWriteOutcome {
+        val repo = activeCloudRepo
+        if (repo == null || !repo.isAutoSyncActive()) {
+            return CloudWriteOutcome.NotActive
+        }
+        repo.refreshPendingState()
+        val res = withTimeoutOrNull(8_000L) {
+            repo.block()
+        }
+        repo.refreshPendingState()
+        if (res == null) {
+            return CloudWriteOutcome.QueuedOffline(
+                "Cloud connection timed out — queued offline to sync automatically."
+            )
+        }
+        return res.fold(
+            onSuccess = { CloudWriteOutcome.Confirmed },
+            onFailure = { err ->
+                val classified = classifyFirestoreError(err)
+                if (classified.isRetryableOffline || classified.category == FirestoreErrorCategory.UNAVAILABLE) {
+                    CloudWriteOutcome.QueuedOffline(
+                        "Queued offline (${classified.codeLabel}) — waiting for internet to sync."
+                    )
+                } else {
+                    CloudWriteOutcome.Rejected(classified.userMessage)
+                }
+            }
+        )
+    }
+
     private fun pushCloudMutation(block: suspend CloudAutoSyncRepository.() -> Unit) {
         val repo = activeCloudRepo ?: return
         repo.refreshPendingState()
@@ -404,9 +446,27 @@ class LocalHisabViewModel(
         viewModelScope.launch {
             val res = repo.syncAllNow()
             res.onSuccess {
+                refreshSharedData()
                 showMessage("All data synced to cloud successfully")
             }.onFailure { err ->
-                showMessage(err.localizedMessage ?: "Cloud sync failed")
+                val classified = classifyFirestoreError(err)
+                _controls.update { it.copy(lastSaveError = classified.userMessage) }
+                showMessage(classified.userMessage)
+            }
+        }
+    }
+
+    fun restoreCloudNow() {
+        val repo = activeCloudRepo ?: return
+        viewModelScope.launch {
+            val res = repo.restoreFromCloudNow()
+            res.onSuccess { summary ->
+                refreshSharedData()
+                showMessage(summary)
+            }.onFailure { err ->
+                val classified = classifyFirestoreError(err)
+                _controls.update { it.copy(lastSaveError = classified.userMessage) }
+                showMessage(classified.userMessage)
             }
         }
     }
@@ -610,6 +670,7 @@ class LocalHisabViewModel(
         account: AccountType,
         onComplete: (Boolean) -> Unit
     ) {
+        if (_controls.value.isSaving) return
         if (!isAdminSession && editingId != null) {
             val msg = "Members are not allowed to edit transactions"
             _controls.update { it.copy(isSaving = false, lastSaveError = msg) }
@@ -622,49 +683,59 @@ class LocalHisabViewModel(
         val cleanNote = note.trim().ifBlank { cleanCategory }
         val now = Timestamp.now()
 
+        val targetTxId = editingId ?: UUID.randomUUID().toString()
+        val syncDocId = CloudAutoSyncRepository.sanitizeId(targetTxId)
+        val wasAlreadyPending = cloudSyncPrefs?.getPendingUpserts(CloudAutoSyncRepository.COL_TRANSACTIONS)
+            ?.contains(syncDocId) == true
+        cloudSyncPrefs?.markPendingUpsert(CloudAutoSyncRepository.COL_TRANSACTIONS, syncDocId)
+
         var savedTx: HisabTransaction? = null
-        val updatedAll = if (editingId == null) {
-            val created = HisabTransaction(
-                id = UUID.randomUUID().toString(),
-                userId = ownerUserId,
-                type = type.wireValue,
-                amount = amount,
-                category = cleanCategory,
-                note = cleanNote,
-                date = date,
-                account = account.wireValue,
-                createdAt = now,
-                updatedAt = now
-            )
-            savedTx = created
-            listOf(created) + allTransactions
-        } else {
-            allTransactions.map { existing ->
-                val isOwned = if (isAdminSession) {
-                    existing.userId == DEFAULT_ADMIN_OWNER_ID || existing.userId.isBlank()
-                } else {
-                    existing.userId == ownerUserId
-                }
-                if (existing.id == editingId && isOwned) {
-                    existing.copy(
-                        type = type.wireValue,
-                        amount = amount,
-                        category = cleanCategory,
-                        note = cleanNote,
-                        date = date,
-                        account = account.wireValue,
-                        updatedAt = now
-                    ).also { savedTx = it }
-                } else {
-                    existing
+        val writeResult = localStore.updateAtomic { currentAll ->
+            if (editingId == null) {
+                val created = HisabTransaction(
+                    id = targetTxId,
+                    userId = ownerUserId,
+                    type = type.wireValue,
+                    amount = amount,
+                    category = cleanCategory,
+                    note = cleanNote,
+                    date = date,
+                    account = account.wireValue,
+                    createdAt = now,
+                    updatedAt = now
+                )
+                savedTx = created
+                listOf(created) + currentAll
+            } else {
+                currentAll.map { existing ->
+                    val isOwned = if (isAdminSession) {
+                        existing.userId == DEFAULT_ADMIN_OWNER_ID || existing.userId.isBlank()
+                    } else {
+                        existing.userId == ownerUserId
+                    }
+                    if (existing.id == editingId && isOwned) {
+                        existing.copy(
+                            type = type.wireValue,
+                            amount = amount,
+                            category = cleanCategory,
+                            note = cleanNote,
+                            date = date,
+                            account = account.wireValue,
+                            updatedAt = now
+                        ).also { savedTx = it }
+                    } else {
+                        existing
+                    }
                 }
             }
-        }.sortedWith(
-            compareByDescending<HisabTransaction> { it.date }
-                .thenByDescending { it.createdAt?.seconds ?: 0L }
-        )
+        }
 
-        if (editingId != null && savedTx == null) {
+        val persistedTx = savedTx
+        val updatedAll = writeResult.getOrNull()
+        if (editingId != null && persistedTx == null) {
+            if (!wasAlreadyPending) {
+                cloudSyncPrefs?.clearPendingUpsert(CloudAutoSyncRepository.COL_TRANSACTIONS, syncDocId)
+            }
             val msg = "Transaction not found or could not be edited."
             _controls.update { it.copy(isSaving = false, lastSaveError = msg) }
             showMessage(msg)
@@ -672,37 +743,100 @@ class LocalHisabViewModel(
             return
         }
 
-        if (!localStore.saveAllVerified(updatedAll)) {
+        if (writeResult.isFailure || updatedAll == null || persistedTx == null) {
+            if (!wasAlreadyPending) {
+                cloudSyncPrefs?.clearPendingUpsert(CloudAutoSyncRepository.COL_TRANSACTIONS, syncDocId)
+            }
             val msg = "Could not save transaction to device storage. Please try again."
             _controls.update { it.copy(isSaving = false, lastSaveError = msg) }
             showMessage(msg)
             onComplete(false)
             return
         }
+
         allTransactions = updatedAll
         _transactions.value = filterForOwner(updatedAll)
-        savedTx?.let { tx ->
-            cloudSyncPrefs?.markPendingUpsert(
-                CloudAutoSyncRepository.COL_TRANSACTIONS,
-                CloudAutoSyncRepository.sanitizeId(tx.id)
-            )
-            pushCloudMutation { upsertTransaction(tx) }
-        }
         notifyAdminDataChanged()
         val submittedName = cleanNote.ifBlank { cleanCategory }.ifBlank { type.bnLabel }
-        _controls.update {
-            it.copy(
-                isSaving = false,
-                lastSaveError = null,
-                snackbarMessage = if (editingId == null) {
-                    "$submittedName submitted successfully"
-                } else {
-                    "$submittedName updated successfully"
-                },
-                feedbackSequence = it.feedbackSequence + 1L
-            )
+
+        if (activeCloudRepo?.isAutoSyncActive() == true) {
+            viewModelScope.launch {
+                try {
+                    when (val outcome = awaitCloudWrite { upsertTransaction(persistedTx) }) {
+                        CloudWriteOutcome.Confirmed -> {
+                            _controls.update {
+                                it.copy(
+                                    isSaving = false,
+                                    lastSaveError = null,
+                                    snackbarMessage = if (editingId == null) {
+                                        "$submittedName saved & synced to cloud"
+                                    } else {
+                                        "$submittedName updated & synced to cloud"
+                                    },
+                                    feedbackSequence = it.feedbackSequence + 1L
+                                )
+                            }
+                            onComplete(true)
+                        }
+                        is CloudWriteOutcome.QueuedOffline -> {
+                            _controls.update {
+                                it.copy(
+                                    isSaving = false,
+                                    lastSaveError = null,
+                                    snackbarMessage = "$submittedName queued offline — waiting for internet to sync",
+                                    feedbackSequence = it.feedbackSequence + 1L
+                                )
+                            }
+                            onComplete(true)
+                        }
+                        is CloudWriteOutcome.Rejected -> {
+                            _controls.update {
+                                it.copy(
+                                    isSaving = false,
+                                    lastSaveError = outcome.message,
+                                    snackbarMessage = outcome.message,
+                                    feedbackSequence = it.feedbackSequence + 1L
+                                )
+                            }
+                            onComplete(false)
+                        }
+                        CloudWriteOutcome.NotActive -> {
+                            _controls.update {
+                                it.copy(
+                                    isSaving = false,
+                                    lastSaveError = null,
+                                    snackbarMessage = if (editingId == null) {
+                                        "$submittedName submitted successfully"
+                                    } else {
+                                        "$submittedName updated successfully"
+                                    },
+                                    feedbackSequence = it.feedbackSequence + 1L
+                                )
+                            }
+                            onComplete(true)
+                        }
+                    }
+                } finally {
+                    if (_controls.value.isSaving) {
+                        _controls.update { it.copy(isSaving = false) }
+                    }
+                }
+            }
+        } else {
+            _controls.update {
+                it.copy(
+                    isSaving = false,
+                    lastSaveError = null,
+                    snackbarMessage = if (editingId == null) {
+                        "$submittedName submitted successfully"
+                    } else {
+                        "$submittedName updated successfully"
+                    },
+                    feedbackSequence = it.feedbackSequence + 1L
+                )
+            }
+            onComplete(true)
         }
-        onComplete(true)
     }
 
     fun deleteTransaction(transaction: HisabTransaction) {
@@ -712,17 +846,19 @@ class LocalHisabViewModel(
         }
         val isOwned = transaction.userId == DEFAULT_ADMIN_OWNER_ID || transaction.userId.isBlank()
         if (!isOwned) return
-        val updatedAll = allTransactions.filterNot { it.id == transaction.id }
-        if (!localStore.saveAllVerified(updatedAll)) {
+        val syncDocId = CloudAutoSyncRepository.sanitizeId(transaction.id)
+        cloudSyncPrefs?.markPendingDelete(CloudAutoSyncRepository.COL_TRANSACTIONS, syncDocId)
+        val writeResult = localStore.updateAtomic { currentAll ->
+            currentAll.filterNot { it.id == transaction.id }
+        }
+        val updatedAll = writeResult.getOrNull()
+        if (writeResult.isFailure || updatedAll == null) {
+            cloudSyncPrefs?.clearPendingDelete(CloudAutoSyncRepository.COL_TRANSACTIONS, syncDocId)
             showMessage("Could not delete transaction from device storage.")
             return
         }
         allTransactions = updatedAll
         _transactions.value = filterForOwner(updatedAll)
-        cloudSyncPrefs?.markPendingDelete(
-            CloudAutoSyncRepository.COL_TRANSACTIONS,
-            CloudAutoSyncRepository.sanitizeId(transaction.id)
-        )
         pushCloudMutation { deleteTransaction(transaction.id) }
         notifyAdminDataChanged()
         _controls.update {
@@ -1737,6 +1873,7 @@ class LocalHisabViewModel(
         area: String = "",
         onComplete: (Boolean) -> Unit
     ) {
+        if (_controls.value.isSaving) return
         if (!isAdminSession) {
             val msg = "Only Admin can manage members."
             _controls.update { it.copy(isSaving = false, lastSaveError = msg) }
@@ -1880,17 +2017,62 @@ class LocalHisabViewModel(
         }
 
         _members.value = updated
-        pushCloudMutation { upsertMember(persistedMember) }
         notifyAdminDataChanged()
-        _controls.update { it.copy(isSaving = false, lastSaveError = null) }
-        showMessage(
-            if (editingId == null) {
-                "$cleanName added successfully (Login ID & Password: $cleanCode)"
-            } else {
-                "$cleanName updated successfully"
+
+        if (activeCloudRepo?.isAutoSyncActive() == true) {
+            viewModelScope.launch {
+                try {
+                    when (val outcome = awaitCloudWrite { upsertMember(persistedMember) }) {
+                        CloudWriteOutcome.Confirmed -> {
+                            _controls.update { it.copy(isSaving = false, lastSaveError = null) }
+                            showMessage(
+                                if (editingId == null) {
+                                    "$cleanName saved & synced to cloud (Login ID & Password: $cleanCode)"
+                                } else {
+                                    "$cleanName updated & synced to cloud"
+                                }
+                            )
+                            onComplete(true)
+                        }
+                        is CloudWriteOutcome.QueuedOffline -> {
+                            _controls.update { it.copy(isSaving = false, lastSaveError = null) }
+                            showMessage("$cleanName queued offline — waiting for internet to sync")
+                            onComplete(true)
+                        }
+                        is CloudWriteOutcome.Rejected -> {
+                            _controls.update { it.copy(isSaving = false, lastSaveError = outcome.message) }
+                            showMessage(outcome.message)
+                            onComplete(false)
+                        }
+                        CloudWriteOutcome.NotActive -> {
+                            _controls.update { it.copy(isSaving = false, lastSaveError = null) }
+                            showMessage(
+                                if (editingId == null) {
+                                    "$cleanName added successfully (Login ID & Password: $cleanCode)"
+                                } else {
+                                    "$cleanName updated successfully"
+                                }
+                            )
+                            onComplete(true)
+                        }
+                    }
+                } finally {
+                    if (_controls.value.isSaving) {
+                        _controls.update { it.copy(isSaving = false) }
+                    }
+                }
             }
-        )
-        onComplete(true)
+        } else {
+            _controls.update { it.copy(isSaving = false, lastSaveError = null) }
+            showMessage(
+                if (editingId == null) {
+                    "$cleanName added successfully (Login ID & Password: $cleanCode)"
+                } else {
+                    "$cleanName updated successfully"
+                }
+            )
+            onComplete(true)
+        }
     }
 
     fun toggleMemberActive(memberId: String, isActive: Boolean) {
@@ -2083,6 +2265,7 @@ class LocalHisabViewModel(
         area: String = "",
         onComplete: (Boolean) -> Unit
     ) {
+        if (_controls.value.isSaving) return
         val store = takaJomaStore
         if (store == null) {
             val msg = "Deposit storage is unavailable."
@@ -2157,21 +2340,73 @@ class LocalHisabViewModel(
                         CloudAutoSyncRepository.sanitizeId(it.id)
                     )
                 }
-                pushCloudMutation {
-                    upsertTakaJoma(entry)
-                    linkedTx?.let { upsertTransaction(it) }
-                }
                 notifyAdminDataChanged()
-                _controls.update { it.copy(isSaving = false, lastSaveError = null) }
                 val depositLabel = if (cleanBank.isNotBlank()) "$cleanName ($cleanBank)" else cleanName
-                showMessage(
-                    if (isAdminSession) {
-                        "$depositLabel deposit submitted successfully"
-                    } else {
-                        "$depositLabel deposit submitted successfully (awaiting admin approval)"
+
+                if (activeCloudRepo?.isAutoSyncActive() == true) {
+                    val txToSync = linkedTx
+                    viewModelScope.launch {
+                        try {
+                            val outcome = awaitCloudWrite {
+                                val r1 = upsertTakaJoma(entry)
+                                if (r1.isFailure) return@awaitCloudWrite r1
+                                if (txToSync != null) {
+                                    upsertTransaction(txToSync)
+                                } else {
+                                    Result.success(Unit)
+                                }
+                            }
+                            when (outcome) {
+                                CloudWriteOutcome.Confirmed -> {
+                                    _controls.update { it.copy(isSaving = false, lastSaveError = null) }
+                                    showMessage(
+                                        if (isAdminSession) {
+                                            "$depositLabel deposit saved & synced to cloud"
+                                        } else {
+                                            "$depositLabel deposit saved & synced to cloud (awaiting admin approval)"
+                                        }
+                                    )
+                                    onComplete(true)
+                                }
+                                is CloudWriteOutcome.QueuedOffline -> {
+                                    _controls.update { it.copy(isSaving = false, lastSaveError = null) }
+                                    showMessage("$depositLabel deposit queued offline — waiting for internet to sync")
+                                    onComplete(true)
+                                }
+                                is CloudWriteOutcome.Rejected -> {
+                                    _controls.update { it.copy(isSaving = false, lastSaveError = outcome.message) }
+                                    showMessage(outcome.message)
+                                    onComplete(false)
+                                }
+                                CloudWriteOutcome.NotActive -> {
+                                    _controls.update { it.copy(isSaving = false, lastSaveError = null) }
+                                    showMessage(
+                                        if (isAdminSession) {
+                                            "$depositLabel deposit submitted successfully"
+                                        } else {
+                                            "$depositLabel deposit submitted successfully (awaiting admin approval)"
+                                        }
+                                    )
+                                    onComplete(true)
+                                }
+                            }
+                        } finally {
+                            if (_controls.value.isSaving) {
+                                _controls.update { it.copy(isSaving = false) }
+                            }
+                        }
                     }
-                )
-                onComplete(true)
+                } else {
+                    _controls.update { it.copy(isSaving = false, lastSaveError = null) }
+                    showMessage(
+                        if (isAdminSession) {
+                            "$depositLabel deposit submitted successfully"
+                        } else {
+                            "$depositLabel deposit submitted successfully (awaiting admin approval)"
+                        }
+                    )
+                    onComplete(true)
+                }
             }
             .onFailure { err ->
                 val msg = err.localizedMessage ?: "This slip has already been submitted. Duplicate slips are not allowed."
@@ -2272,31 +2507,30 @@ class LocalHisabViewModel(
         val txId = "${TAKA_JOMA_TX_PREFIX}${entry.id}"
         val cleanDate = txDate.trim().ifBlank { BanglaFormatters.todayIso() }
         val now = Timestamp.now()
-        val existingTx = allTransactions.firstOrNull { it.id == txId }
-        val linkedTx = buildApprovedTakaJomaTransaction(
-            entry = entry,
-            txDate = cleanDate,
-            existingCreatedAt = existingTx?.createdAt,
-            now = now
-        )
-        val updatedAll = (listOf(linkedTx) + allTransactions.filterNot { it.id == txId })
-            .sortedWith(
-                compareByDescending<HisabTransaction> { it.date }
-                    .thenByDescending { it.createdAt?.seconds ?: 0L }
+        var createdOrUpdatedTx: HisabTransaction? = null
+        val writeResult = localStore.updateAtomic { currentAll ->
+            val existingTx = currentAll.firstOrNull { it.id == txId }
+            val linkedTx = buildApprovedTakaJomaTransaction(
+                entry = entry,
+                txDate = cleanDate,
+                existingCreatedAt = existingTx?.createdAt,
+                now = now
             )
-        if (!localStore.saveAllVerified(updatedAll)) {
-            return null
+            createdOrUpdatedTx = linkedTx
+            listOf(linkedTx) + currentAll.filterNot { it.id == txId }
         }
+        val updatedAll = writeResult.getOrNull() ?: return null
         allTransactions = updatedAll
         _transactions.value = filterForOwner(updatedAll)
-        return linkedTx
+        return createdOrUpdatedTx
     }
 
     private fun removeLinkedTakaJomaTransaction(submissionId: String) {
         val txId = "${TAKA_JOMA_TX_PREFIX}$submissionId"
-        if (allTransactions.none { it.id == txId }) return
-        val updatedAll = allTransactions.filterNot { it.id == txId }
-        if (!localStore.saveAllVerified(updatedAll)) return
+        val writeResult = localStore.updateAtomic { currentAll ->
+            if (currentAll.none { it.id == txId }) currentAll else currentAll.filterNot { it.id == txId }
+        }
+        val updatedAll = writeResult.getOrNull() ?: return
         allTransactions = updatedAll
         _transactions.value = filterForOwner(updatedAll)
     }
@@ -2307,6 +2541,7 @@ class LocalHisabViewModel(
         replaceMonth: Boolean,
         onComplete: (Boolean) -> Unit
     ) {
+        if (_controls.value.isSaving) return
         if (!isAdminSession) {
             onComplete(false)
             return
@@ -2344,21 +2579,61 @@ class LocalHisabViewModel(
                     CloudAutoSyncRepository.sanitizeId(it.id)
                 )
             }
-            pushCloudMutation {
-                removedIds.forEach { deleteMonthlySales(it) }
-                monthRecords.forEach { upsertMonthlySales(it) }
-            }
             notifyAdminDataChanged()
-            _controls.update { it.copy(isSaving = false, lastSaveError = null) }
             val monthLabel = BanglaFormatters.formatBanglaMonth(yearMonth)
-            showMessage(
-                if (records.size == 1) {
-                    "${records.first().name} ($monthLabel) sales submitted successfully"
-                } else {
-                    "$monthLabel sales (${records.size} records) submitted successfully"
+            val salesLabel = if (records.size == 1) {
+                "${records.first().name} ($monthLabel) sales"
+            } else {
+                "$monthLabel sales (${records.size} records)"
+            }
+
+            if (activeCloudRepo?.isAutoSyncActive() == true) {
+                viewModelScope.launch {
+                    try {
+                        val outcome = awaitCloudWrite {
+                            for (delId in removedIds) {
+                                val r = deleteMonthlySales(delId)
+                                if (r.isFailure) return@awaitCloudWrite r
+                            }
+                            for (rec in monthRecords) {
+                                val r = upsertMonthlySales(rec)
+                                if (r.isFailure) return@awaitCloudWrite r
+                            }
+                            Result.success(Unit)
+                        }
+                        when (outcome) {
+                            CloudWriteOutcome.Confirmed -> {
+                                _controls.update { it.copy(isSaving = false, lastSaveError = null) }
+                                showMessage("$salesLabel saved & synced to cloud")
+                                onComplete(true)
+                            }
+                            is CloudWriteOutcome.QueuedOffline -> {
+                                _controls.update { it.copy(isSaving = false, lastSaveError = null) }
+                                showMessage("$salesLabel queued offline — waiting for internet to sync")
+                                onComplete(true)
+                            }
+                            is CloudWriteOutcome.Rejected -> {
+                                _controls.update { it.copy(isSaving = false, lastSaveError = outcome.message) }
+                                showMessage(outcome.message)
+                                onComplete(false)
+                            }
+                            CloudWriteOutcome.NotActive -> {
+                                _controls.update { it.copy(isSaving = false, lastSaveError = null) }
+                                showMessage("$salesLabel submitted successfully")
+                                onComplete(true)
+                            }
+                        }
+                    } finally {
+                        if (_controls.value.isSaving) {
+                            _controls.update { it.copy(isSaving = false) }
+                        }
+                    }
                 }
-            )
-            onComplete(true)
+            } else {
+                _controls.update { it.copy(isSaving = false, lastSaveError = null) }
+                showMessage("$salesLabel submitted successfully")
+                onComplete(true)
+            }
         }.onFailure { err ->
             val msg = err.localizedMessage ?: "Could not save monthly sales to device storage."
             _controls.update { it.copy(isSaving = false, lastSaveError = msg) }
@@ -2376,6 +2651,7 @@ class LocalHisabViewModel(
         tpPlusVat: Double,
         onComplete: (Boolean) -> Unit
     ) {
+        if (_controls.value.isSaving) return
         if (!isAdminSession) {
             onComplete(false)
             return
@@ -2403,17 +2679,62 @@ class LocalHisabViewModel(
                     CloudAutoSyncRepository.COL_MONTHLY_SALES,
                     CloudAutoSyncRepository.sanitizeId(record.id)
                 )
-                pushCloudMutation { upsertMonthlySales(record) }
                 notifyAdminDataChanged()
-                _controls.update { it.copy(isSaving = false, lastSaveError = null) }
-                showMessage(
-                    if (editingId == null) {
-                        "${record.name} sales submitted successfully"
-                    } else {
-                        "${record.name} sales updated successfully"
+
+                if (activeCloudRepo?.isAutoSyncActive() == true) {
+                    viewModelScope.launch {
+                        try {
+                            when (val outcome = awaitCloudWrite { upsertMonthlySales(record) }) {
+                                CloudWriteOutcome.Confirmed -> {
+                                    _controls.update { it.copy(isSaving = false, lastSaveError = null) }
+                                    showMessage(
+                                        if (editingId == null) {
+                                            "${record.name} sales saved & synced to cloud"
+                                        } else {
+                                            "${record.name} sales updated & synced to cloud"
+                                        }
+                                    )
+                                    onComplete(true)
+                                }
+                                is CloudWriteOutcome.QueuedOffline -> {
+                                    _controls.update { it.copy(isSaving = false, lastSaveError = null) }
+                                    showMessage("${record.name} sales queued offline — waiting for internet to sync")
+                                    onComplete(true)
+                                }
+                                is CloudWriteOutcome.Rejected -> {
+                                    _controls.update { it.copy(isSaving = false, lastSaveError = outcome.message) }
+                                    showMessage(outcome.message)
+                                    onComplete(false)
+                                }
+                                CloudWriteOutcome.NotActive -> {
+                                    _controls.update { it.copy(isSaving = false, lastSaveError = null) }
+                                    showMessage(
+                                        if (editingId == null) {
+                                            "${record.name} sales submitted successfully"
+                                        } else {
+                                            "${record.name} sales updated successfully"
+                                        }
+                                    )
+                                    onComplete(true)
+                                }
+                            }
+                        } finally {
+                            if (_controls.value.isSaving) {
+                                _controls.update { it.copy(isSaving = false) }
+                            }
+                        }
                     }
-                )
-                onComplete(true)
+                } else {
+                    _controls.update { it.copy(isSaving = false, lastSaveError = null) }
+                    showMessage(
+                        if (editingId == null) {
+                            "${record.name} sales submitted successfully"
+                        } else {
+                            "${record.name} sales updated successfully"
+                        }
+                    )
+                    onComplete(true)
+                }
             }
             .onFailure { err ->
                 val msg = err.localizedMessage ?: "Could not save sales record to device storage."

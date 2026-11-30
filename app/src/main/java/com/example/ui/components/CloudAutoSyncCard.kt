@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Login
 import androidx.compose.material.icons.outlined.CloudDone
+import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.SwitchAccount
@@ -57,6 +58,7 @@ fun CloudAutoSyncCard(
     cloudSyncState: CloudSyncUiState,
     onToggleAutoSync: (Boolean) -> Unit,
     onSyncNow: () -> Unit,
+    onRestoreFromCloud: () -> Unit = {},
     onCloudSignOut: () -> Unit,
     isSigningIn: Boolean = false,
     authError: String? = null,
@@ -199,6 +201,25 @@ fun CloudAutoSyncCard(
                             MaterialTheme.colorScheme.onSurfaceVariant
                         }
                     )
+                    if (cloudSyncState.lastRestoredAtMs > 0L || cloudSyncState.lastRestoreSummary.isNotBlank()) {
+                        val restoreTimeLabel = if (cloudSyncState.lastRestoredAtMs > 0L) {
+                            formatCloudSyncTime(cloudSyncState.lastRestoredAtMs)
+                        } else {
+                            ""
+                        }
+                        val restoreLabel = when {
+                            restoreTimeLabel.isNotBlank() && cloudSyncState.lastRestoreSummary.isNotBlank() ->
+                                "Last restore ($restoreTimeLabel): ${cloudSyncState.lastRestoreSummary}"
+                            cloudSyncState.lastRestoreSummary.isNotBlank() ->
+                                "Last restore: ${cloudSyncState.lastRestoreSummary}"
+                            else -> "Last restored: $restoreTimeLabel"
+                        }
+                        Text(
+                            text = restoreLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 } else if (cloudSyncState.pendingMutationsCount > 0) {
                     Text(
                         text = "${cloudSyncState.pendingMutationsCount} change(s) saved on device • sign in to sync",
@@ -319,25 +340,52 @@ fun CloudAutoSyncCard(
                 }
 
                 OutlinedButton(
-                    onClick = { showAccountMenuDialog = true },
+                    onClick = onRestoreFromCloud,
                     enabled = !cloudSyncState.isSyncing && !isSigningIn,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
+                        .weight(1f)
                         .height(48.dp)
-                        .testTag("cloud_google_sign_out_button")
+                        .testTag("cloud_restore_now_button")
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.SwitchAccount,
-                        contentDescription = "Manage Google Account",
+                        imageVector = Icons.Outlined.CloudDownload,
+                        contentDescription = "Restore from Cloud",
                         modifier = Modifier.size(18.dp)
                     )
-                    Spacer(modifier = Modifier.width(4.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = "Account",
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1
+                        text = "Restore",
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            OutlinedButton(
+                onClick = { showAccountMenuDialog = true },
+                enabled = !cloudSyncState.isSyncing && !isSigningIn,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("cloud_google_sign_out_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.SwitchAccount,
+                    contentDescription = "Manage Google Account",
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "Switch Gmail / Sign Out",
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }

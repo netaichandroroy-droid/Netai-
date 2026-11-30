@@ -6,6 +6,7 @@ on:
   push:
     branches:
       - main
+      - master
 
 permissions:
   contents: write
@@ -52,7 +53,12 @@ jobs:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
           if [ -n "$GOOGLE_SERVICES_JSON" ]; then
-            printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+            if printf '%s' "$GOOGLE_SERVICES_JSON" | grep -q "com.aistudio.hisabkhata.rkxmzp" && \
+               printf '%s' "$GOOGLE_SERVICES_JSON" | grep -qi "14e5a1119d400107c447012e58a251c1df879df5"; then
+              printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+            else
+              echo "WARNING: secrets.GOOGLE_SERVICES_JSON does not match package/SHA1; keeping repository app/google-services.json."
+            fi
           fi
           if [ ! -f app/google-services.json ]; then
             echo "WARNING: app/google-services.json is missing; proceeding with MissingGoogleServicesStrategy.WARN."
@@ -83,9 +89,20 @@ jobs:
           fi
 
       - name: Compute App Version
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          VER_CODE=$((10 + GITHUB_RUN_NUMBER))
-          VER_NAME="1.0.${GITHUB_RUN_NUMBER}"
+          BASE_CODE=$((10 + GITHUB_RUN_NUMBER))
+          MAX_EXISTING=$(gh release list --limit 50 --json tagName --jq '.[].tagName' 2>/dev/null \
+            | sed -n 's/.*[-_]b\([0-9][0-9]*\).*/\1/p' \
+            | sort -nr | head -n 1 || echo "0")
+          MAX_EXISTING="${MAX_EXISTING:-0}"
+          if [ "$MAX_EXISTING" -ge "$BASE_CODE" ] 2>/dev/null; then
+            VER_CODE=$((MAX_EXISTING + 1))
+          else
+            VER_CODE="$BASE_CODE"
+          fi
+          VER_NAME="1.0.${VER_CODE}"
           TAG_NAME="v${VER_NAME}-b${VER_CODE}"
           echo "APP_VERSION_CODE=${VER_CODE}" >> "$GITHUB_ENV"
           echo "APP_VERSION_NAME=${VER_NAME}" >> "$GITHUB_ENV"

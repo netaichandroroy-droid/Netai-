@@ -43,6 +43,26 @@ class CloudSyncPrefsStore(context: Context) {
         }
     }
 
+    fun getLastRestoredAtMs(): Long {
+        return prefs.getLong(KEY_LAST_RESTORED_AT_MS, 0L)
+    }
+
+    fun setLastRestoredAtMs(timestampMs: Long) {
+        prefs.edit(commit = true) {
+            putLong(KEY_LAST_RESTORED_AT_MS, timestampMs)
+        }
+    }
+
+    fun getLastRestoreSummary(): String {
+        return prefs.getString(KEY_LAST_RESTORE_SUMMARY, "").orEmpty()
+    }
+
+    fun setLastRestoreSummary(summary: String) {
+        prefs.edit(commit = true) {
+            putString(KEY_LAST_RESTORE_SUMMARY, summary)
+        }
+    }
+
     fun isSeededForUid(uid: String): Boolean {
         if (uid.isBlank()) return false
         return prefs.getBoolean("$KEY_SEEDED_PREFIX$uid", false)
@@ -276,6 +296,8 @@ class CloudSyncPrefsStore(context: Context) {
         private const val KEY_AUTO_SYNC_ENABLED = "auto_sync_enabled"
         private const val KEY_EXPLICIT_GOOGLE_SIGN_OUT = "explicit_google_sign_out"
         private const val KEY_LAST_SYNCED_AT_MS = "last_synced_at_ms"
+        private const val KEY_LAST_RESTORED_AT_MS = "last_restored_at_ms"
+        private const val KEY_LAST_RESTORE_SUMMARY = "last_restore_summary"
         private const val KEY_SEEDED_PREFIX = "seeded_uid_"
         private const val KEY_CONFIRMED_PREFIX = "confirmed_ids_"
         private const val KEY_PENDING_UPSERTS = "pending_upserts_json"

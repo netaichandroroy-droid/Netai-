@@ -1259,6 +1259,7 @@ fun HisabMainApp(
                                 },
                                 onToggleCloudAutoSync = viewModel::setCloudAutoSyncEnabled,
                                 onSyncCloudNow = viewModel::syncCloudNow,
+                                onRestoreCloudNow = viewModel::restoreCloudNow,
                                 onCloudSignOut = onCloudSignOut,
                                 isCloudSigningIn = isCloudSigningIn,
                                 cloudAuthError = cloudAuthError,

@@ -10,11 +10,13 @@ import com.example.data.AiCallScheduleConfig
 import com.example.data.AiCallStatus
 import com.example.data.CloudAutoSyncRepository
 import com.example.data.CloudSyncPrefsStore
+import com.example.data.FirestoreErrorCategory
 import com.example.data.LocalTransactionStore
 import com.example.data.MemberStore
 import com.example.data.MemberTakaJomaStore
 import com.example.data.MonthlySalesStore
 import com.example.data.OnlinePaymentStore
+import com.example.data.classifyFirestoreError
 import com.example.model.AccountType
 import com.example.model.HisabTransaction
 import com.example.model.MonthlySalesRecord
@@ -22,6 +24,8 @@ import com.example.model.PaymentChannel
 import com.example.model.TxType
 import com.example.ui.LocalHisabViewModel
 import com.google.firebase.Timestamp
+import com.google.firebase.firestore.FirebaseFirestoreException
+import java.net.UnknownHostException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -504,5 +508,83 @@ class PersistenceRepairTest {
         )
         assertEquals(1, restartedVm.members.value.size)
         assertEquals("Rahim Mia Updated", restartedVm.members.value.single().name)
+    }
+
+    @Test
+    fun classifyFirestoreError_distinguishesPermissionAuthPreconditionUnavailableNetworkAndValidation() {
+        val perm = classifyFirestoreError(
+            FirebaseFirestoreException("denied", FirebaseFirestoreException.Code.PERMISSION_DENIED)
+        )
+        assertEquals(FirestoreErrorCategory.PERMISSION_DENIED, perm.category)
+        assertEquals("PERMISSION_DENIED", perm.codeLabel)
+        assertFalse(perm.isRetryableOffline)
+
+        val unauth = classifyFirestoreError(
+            FirebaseFirestoreException("unauthenticated", FirebaseFirestoreException.Code.UNAUTHENTICATED)
+        )
+        assertEquals(FirestoreErrorCategory.UNAUTHENTICATED, unauth.category)
+        assertEquals("UNAUTHENTICATED", unauth.codeLabel)
+        assertFalse(unauth.isRetryableOffline)
+
+        val precond = classifyFirestoreError(
+            FirebaseFirestoreException("missing index", FirebaseFirestoreException.Code.FAILED_PRECONDITION)
+        )
+        assertEquals(FirestoreErrorCategory.FAILED_PRECONDITION, precond.category)
+        assertEquals("FAILED_PRECONDITION", precond.codeLabel)
+        assertFalse(precond.isRetryableOffline)
+
+        val unavail = classifyFirestoreError(
+            FirebaseFirestoreException("offline", FirebaseFirestoreException.Code.UNAVAILABLE)
+        )
+        assertEquals(FirestoreErrorCategory.UNAVAILABLE, unavail.category)
+        assertEquals("UNAVAILABLE", unavail.codeLabel)
+        assertTrue(unavail.isRetryableOffline)
+
+        val network = classifyFirestoreError(UnknownHostException("firestore.googleapis.com"))
+        assertEquals(FirestoreErrorCategory.NETWORK, network.category)
+        assertEquals("NETWORK_ERROR", network.codeLabel)
+        assertTrue(network.isRetryableOffline)
+
+        val validation = classifyFirestoreError(IllegalArgumentException("Amount must be positive"))
+        assertEquals(FirestoreErrorCategory.VALIDATION, validation.category)
+        assertEquals("VALIDATION", validation.codeLabel)
+        assertFalse(validation.isRetryableOffline)
+    }
+
+    @Test
+    fun localTransactionStore_updateAtomic_andCloudSyncPrefsStore_restoreMetadataPersist() {
+        val txStore = LocalTransactionStore(context)
+        val first = HisabTransaction(
+            id = "tx_atomic_1",
+            userId = LocalTransactionStore.LOCAL_USER_ID,
+            type = TxType.INCOME.wireValue,
+            amount = 1000.0,
+            category = "Deposit",
+            note = "Initial",
+            date = "2026-11-28",
+            account = AccountType.CASH.wireValue
+        )
+        val second = HisabTransaction(
+            id = "tx_atomic_2",
+            userId = LocalTransactionStore.LOCAL_USER_ID,
+            type = TxType.EXPENSE.wireValue,
+            amount = 250.0,
+            category = "Rent",
+            note = "Office",
+            date = "2026-11-29",
+            account = AccountType.BANK.wireValue
+        )
+        assertTrue(txStore.updateAtomic { it + first }.isSuccess)
+        assertTrue(txStore.updateAtomic { it + second }.isSuccess)
+        val loaded = LocalTransactionStore(context).loadAll()
+        assertEquals(2, loaded.size)
+        assertEquals(setOf("tx_atomic_1", "tx_atomic_2"), loaded.map { it.id }.toSet())
+
+        val syncPrefs = CloudSyncPrefsStore(context)
+        syncPrefs.setLastRestoredAtMs(1_760_005_000_000L)
+        syncPrefs.setLastRestoreSummary("2 ledger, 1 members, 0 deposits, 0 sales")
+        val reloadedPrefs = CloudSyncPrefsStore(context)
+        assertEquals(1_760_005_000_000L, reloadedPrefs.getLastRestoredAtMs())
+        assertEquals("2 ledger, 1 members, 0 deposits, 0 sales", reloadedPrefs.getLastRestoreSummary())
     }
 }
