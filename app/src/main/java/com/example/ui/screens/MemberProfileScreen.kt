@@ -24,6 +24,7 @@ import androidx.compose.material.icons.outlined.Badge
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Person
@@ -68,6 +69,7 @@ fun MemberProfileScreen(
     transactionCount: Int,
     onOpenChangePassword: () -> Unit,
     onLogout: () -> Unit,
+    onOpenWebsite: (() -> Unit)? = null,
     appUpdateState: AppUpdateUiState = AppUpdateUiState(),
     onToggleAutoUpdate: (Boolean) -> Unit = {},
     onCheckAppUpdate: () -> Unit = {},
@@ -243,6 +245,20 @@ fun MemberProfileScreen(
                     testTag = "member_change_password_button"
                 )
                 ProfileListDivider()
+
+                if (onOpenWebsite != null) {
+                    MemberActionListRow(
+                        icon = Icons.Outlined.Language,
+                        title = "Open Website Portal",
+                        subtitle = "Access team portal & APK link in browser",
+                        iconBg = MaterialTheme.colorScheme.primaryContainer,
+                        iconTint = MaterialTheme.colorScheme.primary,
+                        titleColor = MaterialTheme.colorScheme.onSurface,
+                        onClick = onOpenWebsite,
+                        testTag = "member_open_website_button"
+                    )
+                    ProfileListDivider()
+                }
 
                 MemberActionListRow(
                     icon = Icons.AutoMirrored.Filled.Logout,

@@ -26,9 +26,14 @@ class LocalTransactionStore(context: Context) {
     }
 
     private fun loadAllLocked(): List<HisabTransaction> {
+        val dirPath = appContext.filesDir.absolutePath
         val rawFromPrefs = if (prefs.contains(KEY_TRANSACTIONS)) prefs.getString(KEY_TRANSACTIONS, null) else null
+        if (cachedDirPath == dirPath && rawFromPrefs != null && rawFromPrefs == cachedRawPrefsJson) {
+            cachedItems?.let { return it }
+        }
         val parsedFromPrefs = rawFromPrefs?.let { parseTransactionsJson(it) }
         if (parsedFromPrefs != null) {
+            updateCacheLocked(dirPath, rawFromPrefs, parsedFromPrefs)
             return parsedFromPrefs
         }
         val rawFromVault = DurableLocalVault.getSection(appContext, VAULT_SECTION)
@@ -37,8 +42,10 @@ class LocalTransactionStore(context: Context) {
             prefs.edit(commit = true) {
                 putString(KEY_TRANSACTIONS, rawFromVault)
             }
+            updateCacheLocked(dirPath, rawFromVault, parsedFromVault)
             return parsedFromVault
         }
+        updateCacheLocked(dirPath, null, emptyList())
         return emptyList()
     }
 
@@ -116,6 +123,7 @@ class LocalTransactionStore(context: Context) {
     }
 
     private fun saveAllLocked(items: List<HisabTransaction>): Boolean {
+        val dirPath = appContext.filesDir.absolutePath
         val sorted = sortTransactions(items)
         val array = JSONArray()
         for (t in sorted) {
@@ -136,9 +144,18 @@ class LocalTransactionStore(context: Context) {
             array.put(obj)
         }
         val json = array.toString()
+        val existingPrefsJson = if (prefs.contains(KEY_TRANSACTIONS)) prefs.getString(KEY_TRANSACTIONS, null) else null
+        if (existingPrefsJson == json && cachedDirPath == dirPath && cachedRawPrefsJson == json) {
+            updateCacheLocked(dirPath, json, sorted)
+            return true
+        }
         val prefsOk = prefs.edit().putString(KEY_TRANSACTIONS, json).commit()
         val vaultOk = DurableLocalVault.putSection(appContext, VAULT_SECTION, json)
-        return prefsOk || vaultOk
+        val ok = prefsOk || vaultOk
+        if (ok) {
+            updateCacheLocked(dirPath, json, sorted)
+        }
+        return ok
     }
 
     fun clearAll() {
@@ -147,6 +164,7 @@ class LocalTransactionStore(context: Context) {
                 remove(KEY_TRANSACTIONS)
             }
             DurableLocalVault.removeSection(appContext, VAULT_SECTION)
+            updateCacheLocked(appContext.filesDir.absolutePath, null, emptyList())
         }
     }
 
@@ -163,8 +181,17 @@ class LocalTransactionStore(context: Context) {
         }
     }
 
+    private fun updateCacheLocked(dirPath: String, rawJson: String?, items: List<HisabTransaction>) {
+        cachedDirPath = dirPath
+        cachedRawPrefsJson = rawJson
+        cachedItems = items
+    }
+
     companion object {
         private val storeLock = Any()
+        private var cachedDirPath: String? = null
+        private var cachedRawPrefsJson: String? = null
+        private var cachedItems: List<HisabTransaction>? = null
         private const val PREFS_NAME = "hisab_local_transactions_prefs"
         private const val KEY_TRANSACTIONS = "transactions_json"
         private const val VAULT_SECTION = "transactions_json"

@@ -23,9 +23,14 @@ class MemberTakaJomaStore(context: Context) {
     }
 
     private fun loadAllLocked(): List<MemberTakaJoma> {
+        val dirPath = appContext.filesDir.absolutePath
         val rawFromPrefs = if (prefs.contains(KEY_SUBMISSIONS)) prefs.getString(KEY_SUBMISSIONS, null) else null
+        if (cachedDirPath == dirPath && rawFromPrefs != null && rawFromPrefs == cachedRawPrefsJson) {
+            cachedItems?.let { return it }
+        }
         val parsedFromPrefs = rawFromPrefs?.let { parseSubmissionsJson(it) }
         if (parsedFromPrefs != null) {
+            updateCacheLocked(dirPath, rawFromPrefs, parsedFromPrefs)
             return parsedFromPrefs
         }
         val rawFromVault = DurableLocalVault.getSection(appContext, VAULT_SECTION)
@@ -34,8 +39,10 @@ class MemberTakaJomaStore(context: Context) {
             prefs.edit(commit = true) {
                 putString(KEY_SUBMISSIONS, rawFromVault)
             }
+            updateCacheLocked(dirPath, rawFromVault, parsedFromVault)
             return parsedFromVault
         }
+        updateCacheLocked(dirPath, null, emptyList())
         return emptyList()
     }
 
@@ -106,6 +113,7 @@ class MemberTakaJomaStore(context: Context) {
     }
 
     private fun saveAllLocked(submissions: List<MemberTakaJoma>): Boolean {
+        val dirPath = appContext.filesDir.absolutePath
         val sorted = sortSubmissions(submissions)
         val array = JSONArray()
         for (item in sorted) {
@@ -131,9 +139,18 @@ class MemberTakaJomaStore(context: Context) {
             array.put(obj)
         }
         val json = array.toString()
+        val existingPrefsJson = if (prefs.contains(KEY_SUBMISSIONS)) prefs.getString(KEY_SUBMISSIONS, null) else null
+        if (existingPrefsJson == json && cachedDirPath == dirPath && cachedRawPrefsJson == json) {
+            updateCacheLocked(dirPath, json, sorted)
+            return true
+        }
         val prefsOk = prefs.edit().putString(KEY_SUBMISSIONS, json).commit()
         val vaultOk = DurableLocalVault.putSection(appContext, VAULT_SECTION, json)
-        return prefsOk || vaultOk
+        val ok = prefsOk || vaultOk
+        if (ok) {
+            updateCacheLocked(dirPath, json, sorted)
+        }
+        return ok
     }
 
     fun isDuplicateSlip(slipHash: String, photoPath: String = ""): Boolean {
@@ -232,8 +249,17 @@ class MemberTakaJomaStore(context: Context) {
         )
     }
 
+    private fun updateCacheLocked(dirPath: String, rawJson: String?, items: List<MemberTakaJoma>) {
+        cachedDirPath = dirPath
+        cachedRawPrefsJson = rawJson
+        cachedItems = items
+    }
+
     companion object {
         private val storeLock = Any()
+        private var cachedDirPath: String? = null
+        private var cachedRawPrefsJson: String? = null
+        private var cachedItems: List<MemberTakaJoma>? = null
         private const val PREFS_NAME = "hisab_member_taka_joma_prefs"
         private const val KEY_SUBMISSIONS = "submissions_json"
         private const val VAULT_SECTION = "taka_joma_json"

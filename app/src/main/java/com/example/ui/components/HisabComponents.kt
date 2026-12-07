@@ -27,6 +27,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -43,6 +45,7 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -79,6 +82,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -111,225 +115,78 @@ import com.example.ui.theme.NeonCyan
 import com.example.ui.theme.NeonEmerald
 import com.example.ui.theme.NeonGold
 import com.example.ui.theme.NeonPurple
+import com.example.ui.theme.SilverBackground
 
 @Composable
 fun AppFrostedGlassBackground(
     modifier: Modifier = Modifier
 ) {
-    Canvas(modifier = modifier.fillMaxSize()) {
-        val w = size.width
-        val h = size.height
-
-        // Deep midnight navy-black base matching the glossy dashboard canvas
-        drawRect(
-            brush = Brush.verticalGradient(
-                colors = listOf(
-                    Color(0xFF030712),
-                    Color(0xFF061022),
-                    Color(0xFF040A17),
-                    Color(0xFF020610)
-                )
-            )
-        )
-
-        // Top ambient electric-blue glow beneath the header bar
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(
-                    NeonCyan.copy(alpha = 0.20f),
-                    NeonBlue.copy(alpha = 0.12f),
-                    Color.Transparent
-                ),
-                center = Offset(w * 0.55f, h * 0.06f),
-                radius = w * 0.95f
-            ),
-            radius = w * 0.95f,
-            center = Offset(w * 0.55f, h * 0.06f)
-        )
-
-        // Mid-left emerald-cyan ambient glow behind cards
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(
-                    NeonEmerald.copy(alpha = 0.11f),
-                    NeonCyan.copy(alpha = 0.07f),
-                    Color.Transparent
-                ),
-                center = Offset(w * 0.18f, h * 0.42f),
-                radius = w * 0.78f
-            ),
-            radius = w * 0.78f,
-            center = Offset(w * 0.18f, h * 0.42f)
-        )
-
-        // Lower-right violet-blue ambient glow near bottom navbar
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(
-                    NeonPurple.copy(alpha = 0.14f),
-                    NeonBlue.copy(alpha = 0.10f),
-                    Color.Transparent
-                ),
-                center = Offset(w * 0.84f, h * 0.84f),
-                radius = w * 0.80f
-            ),
-            radius = w * 0.80f,
-            center = Offset(w * 0.84f, h * 0.84f)
-        )
-    }
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(SilverBackground)
+    )
 }
 
 fun Modifier.glossyMetallicSurface(
     shape: Shape,
     accentColor: Color = NeonCyan,
     secondaryGlow: Color = accentColor,
-    borderWidth: Dp = 1.5.dp,
+    borderWidth: Dp = 1.2.dp,
     streakIntensity: Float = 1f,
     isHero: Boolean = false
 ): Modifier = this
-    .shadow(
-        elevation = if (isHero) 16.dp else 12.dp,
-        shape = shape,
-        clip = false,
-        ambientColor = accentColor.copy(alpha = 0.52f),
-        spotColor = Color.Black.copy(alpha = 0.96f)
-    )
     .clip(shape)
     .drawWithCache {
         val w = size.width
         val h = size.height
-        val baseBrush = Brush.linearGradient(
-            colors = if (isHero) {
-                listOf(
-                    Color(0xFF1E3254),
-                    Color(0xFF101D33),
-                    Color(0xFF070F1E)
-                )
-            } else {
-                listOf(
-                    MetallicSlateTop,
-                    MetallicSlateMid,
-                    MetallicSlateBottom
-                )
-            },
-            start = Offset(0f, 0f),
-            end = Offset(w, h)
+        val glassTintBrush = Brush.verticalGradient(
+            colors = listOf(
+                Color.White.copy(alpha = if (isHero) 0.14f else 0.10f),
+                Color(0xFF0D1D33).copy(alpha = if (isHero) 0.34f else 0.26f),
+                Color.White.copy(alpha = 0.04f)
+            ),
+            startY = 0f,
+            endY = h.coerceAtLeast(1f)
         )
 
         val leftCornerWash = Brush.radialGradient(
             colors = listOf(
-                accentColor.copy(alpha = if (isHero) 0.24f else 0.17f),
+                accentColor.copy(alpha = if (isHero) 0.09f else 0.06f),
                 Color.Transparent
             ),
-            center = Offset(w * 0.14f, h * 0.85f),
-            radius = maxOf(w, h) * 0.62f
+            center = Offset(w * 0.15f, h * 0.85f),
+            radius = maxOf(w, h) * 0.65f
         )
 
         val rightCornerWash = Brush.radialGradient(
             colors = listOf(
-                secondaryGlow.copy(alpha = if (isHero) 0.18f else 0.13f),
+                secondaryGlow.copy(alpha = if (isHero) 0.07f else 0.05f),
                 Color.Transparent
             ),
-            center = Offset(w * 0.88f, h * 0.16f),
-            radius = maxOf(w, h) * 0.56f
+            center = Offset(w * 0.86f, h * 0.14f),
+            radius = maxOf(w, h) * 0.60f
         )
 
-        val streakPrimary = Path().apply {
-            moveTo(w * 0.04f, 0f)
-            lineTo(w * 0.24f, 0f)
-            lineTo(w * 0.44f, h)
-            lineTo(w * 0.22f, h)
-            close()
-        }
-        val streakPrimaryBrush = Brush.linearGradient(
-            colors = listOf(
-                Color.White.copy(alpha = 0.04f * streakIntensity),
-                Color.White.copy(alpha = 0.12f * streakIntensity),
-                Color.White.copy(alpha = 0.02f * streakIntensity)
-            ),
-            start = Offset(w * 0.08f, 0f),
-            end = Offset(w * 0.36f, h)
-        )
-
-        val streakSecondary = Path().apply {
-            moveTo(w * 0.76f, 0f)
-            lineTo(w * 0.94f, 0f)
-            lineTo(w * 0.68f, h)
-            lineTo(w * 0.54f, h)
-            close()
-        }
-        val streakSecondaryBrush = Brush.linearGradient(
-            colors = listOf(
-                Color(0xFFBAE6FD).copy(alpha = 0.14f * streakIntensity),
-                Color.White.copy(alpha = 0.06f * streakIntensity),
-                Color.Transparent
-            ),
-            start = Offset(w * 0.86f, 0f),
-            end = Offset(w * 0.58f, h)
-        )
-
-        val topSheenBrush = Brush.verticalGradient(
-            colors = listOf(
-                Color.White.copy(alpha = 0.22f * streakIntensity),
-                Color(0xFFBAE6FD).copy(alpha = 0.06f * streakIntensity),
-                Color.Transparent
-            ),
-            startY = 0f,
-            endY = (h * 0.28f).coerceAtLeast(1f)
-        )
-
-        val topBevelLineBrush = Brush.horizontalGradient(
+        val topSpecularBrush = Brush.horizontalGradient(
             colors = listOf(
                 Color.Transparent,
-                MetallicSilverRim.copy(alpha = 0.68f),
-                Color.White.copy(alpha = 0.82f),
-                MetallicSilverRim.copy(alpha = 0.56f),
-                Color.Transparent
-            )
-        )
-
-        val bottomExtrusionShadowBrush = Brush.verticalGradient(
-            colors = listOf(
-                Color.Transparent,
-                Color(0xFF02060F).copy(alpha = 0.78f),
-                Color(0xFF01040B).copy(alpha = 0.94f)
-            ),
-            startY = (h - 14.dp.toPx()).coerceAtLeast(0f),
-            endY = h
-        )
-
-        val bottomGlowBrush = Brush.horizontalGradient(
-            colors = listOf(
-                Color.Transparent,
-                accentColor.copy(alpha = 0.88f),
-                MetallicSilverRim.copy(alpha = 0.76f),
-                secondaryGlow.copy(alpha = 0.86f),
+                Color.White.copy(alpha = (0.52f * streakIntensity).coerceAtMost(0.75f)),
+                MetallicSilverRim.copy(alpha = 0.38f),
                 Color.Transparent
             )
         )
 
         onDrawBehind {
-            drawRect(brush = baseBrush)
+            drawRect(brush = glassTintBrush)
             drawRect(brush = leftCornerWash)
             drawRect(brush = rightCornerWash)
-            drawPath(path = streakPrimary, brush = streakPrimaryBrush)
-            drawPath(path = streakSecondary, brush = streakSecondaryBrush)
-            drawRect(brush = topSheenBrush)
-            drawRect(brush = bottomExtrusionShadowBrush)
-            val topBevelY = 1.6.dp.toPx()
+            val topY = 1.2.dp.toPx()
             drawLine(
-                brush = topBevelLineBrush,
-                start = Offset(w * 0.05f, topBevelY),
-                end = Offset(w * 0.95f, topBevelY),
-                strokeWidth = 1.4.dp.toPx(),
-                cap = StrokeCap.Round
-            )
-            val rimThickness = 2.6.dp.toPx()
-            drawLine(
-                brush = bottomGlowBrush,
-                start = Offset(w * 0.07f, h - rimThickness * 0.55f),
-                end = Offset(w * 0.93f, h - rimThickness * 0.55f),
-                strokeWidth = rimThickness,
+                brush = topSpecularBrush,
+                start = Offset(w * 0.06f, topY),
+                end = Offset(w * 0.94f, topY),
+                strokeWidth = 1.dp.toPx(),
                 cap = StrokeCap.Round
             )
         }
@@ -338,10 +195,79 @@ fun Modifier.glossyMetallicSurface(
         width = borderWidth,
         brush = Brush.linearGradient(
             colors = listOf(
-                MetallicSilverRim.copy(alpha = 0.94f),
-                accentColor.copy(alpha = 0.72f),
-                MetallicSilverRim.copy(alpha = 0.44f),
-                secondaryGlow.copy(alpha = 0.98f)
+                Color.White.copy(alpha = 0.44f),
+                accentColor.copy(alpha = 0.52f),
+                Color.White.copy(alpha = 0.20f)
+            )
+        ),
+        shape = shape
+    )
+
+fun Modifier.distinctTintedGlassSurface(
+    shape: Shape,
+    primaryColor: Color,
+    secondaryColor: Color,
+    deepTintColor: Color,
+    borderWidth: Dp = 1.6.dp
+): Modifier = this
+    .clip(shape)
+    .drawWithCache {
+        val w = size.width
+        val h = size.height
+        val bodyGradient = Brush.linearGradient(
+            colors = listOf(
+                primaryColor.copy(alpha = 0.24f),
+                secondaryColor.copy(alpha = 0.14f),
+                deepTintColor.copy(alpha = 0.34f)
+            ),
+            start = Offset(0f, 0f),
+            end = Offset(w.coerceAtLeast(1f), h.coerceAtLeast(1f))
+        )
+        val topIceSheen = Brush.verticalGradient(
+            colors = listOf(
+                Color.White.copy(alpha = 0.16f),
+                Color.Transparent
+            ),
+            startY = 0f,
+            endY = (h * 0.48f).coerceAtLeast(1f)
+        )
+        val cornerGlow = Brush.radialGradient(
+            colors = listOf(
+                primaryColor.copy(alpha = 0.18f),
+                Color.Transparent
+            ),
+            center = Offset(w * 0.14f, h * 0.86f),
+            radius = maxOf(w, h) * 0.72f
+        )
+        val topSpecularBrush = Brush.horizontalGradient(
+            colors = listOf(
+                Color.Transparent,
+                Color.White.copy(alpha = 0.68f),
+                primaryColor.copy(alpha = 0.45f),
+                Color.Transparent
+            )
+        )
+        onDrawBehind {
+            drawRect(brush = bodyGradient)
+            drawRect(brush = topIceSheen)
+            drawRect(brush = cornerGlow)
+            val topY = 1.2.dp.toPx()
+            drawLine(
+                brush = topSpecularBrush,
+                start = Offset(w * 0.06f, topY),
+                end = Offset(w * 0.94f, topY),
+                strokeWidth = 1.1.dp.toPx(),
+                cap = StrokeCap.Round
+            )
+        }
+    }
+    .border(
+        width = borderWidth,
+        brush = Brush.linearGradient(
+            colors = listOf(
+                Color.White.copy(alpha = 0.52f),
+                primaryColor.copy(alpha = 0.78f),
+                secondaryColor.copy(alpha = 0.48f)
             )
         ),
         shape = shape
@@ -449,81 +375,53 @@ fun GlossyInnerMetricTile(
 ) {
     Box(
         modifier = modifier
-            .shadow(
-                elevation = 7.dp,
-                shape = shape,
-                clip = false,
-                ambientColor = accentColor.copy(alpha = 0.42f),
-                spotColor = Color.Black.copy(alpha = 0.92f)
-            )
             .clip(shape)
             .drawWithCache {
                 val w = size.width
                 val h = size.height
-                val bgBrush = Brush.linearGradient(
+                val bgBrush = Brush.verticalGradient(
                     colors = listOf(
-                        Color(0xFF15243D),
-                        CardInnerTileSolid,
-                        Color(0xFF060C18)
+                        Color.White.copy(alpha = 0.09f),
+                        Color.White.copy(alpha = 0.03f)
                     ),
-                    start = Offset(0f, 0f),
-                    end = Offset(w, h)
+                    startY = 0f,
+                    endY = h.coerceAtLeast(1f)
                 )
                 val glowWash = Brush.radialGradient(
                     colors = listOf(
-                        accentColor.copy(alpha = 0.18f),
+                        accentColor.copy(alpha = 0.08f),
                         Color.Transparent
                     ),
                     center = Offset(w * 0.2f, h * 0.9f),
                     radius = maxOf(w, h) * 0.72f
                 )
-                val topSheen = Brush.verticalGradient(
-                    colors = listOf(
-                        Color.White.copy(alpha = 0.16f),
-                        Color.Transparent
-                    ),
-                    startY = 0f,
-                    endY = (h * 0.32f).coerceAtLeast(1f)
-                )
-                val bottomDepth = Brush.verticalGradient(
-                    colors = listOf(
-                        Color.Transparent,
-                        Color(0xFF02060E).copy(alpha = 0.88f)
-                    ),
-                    startY = (h - 9.dp.toPx()).coerceAtLeast(0f),
-                    endY = h
-                )
                 val topBevelBrush = Brush.horizontalGradient(
                     colors = listOf(
                         Color.Transparent,
-                        MetallicSilverRim.copy(alpha = 0.48f),
-                        Color.White.copy(alpha = 0.56f),
-                        MetallicSilverRim.copy(alpha = 0.36f),
+                        Color.White.copy(alpha = 0.34f),
                         Color.Transparent
                     )
                 )
                 onDrawBehind {
                     drawRect(brush = bgBrush)
                     drawRect(brush = glowWash)
-                    drawRect(brush = topSheen)
-                    drawRect(brush = bottomDepth)
-                    val topY = 1.2.dp.toPx()
+                    val topY = 1.dp.toPx()
                     drawLine(
                         brush = topBevelBrush,
                         start = Offset(w * 0.06f, topY),
                         end = Offset(w * 0.94f, topY),
-                        strokeWidth = 1.dp.toPx(),
+                        strokeWidth = 0.9.dp.toPx(),
                         cap = StrokeCap.Round
                     )
                 }
             }
             .border(
-                width = 1.2.dp,
+                width = 1.dp,
                 brush = Brush.linearGradient(
                     colors = listOf(
-                        MetallicSilverRim.copy(alpha = 0.72f),
-                        accentColor.copy(alpha = 0.84f),
-                        Color(0xFF071122).copy(alpha = 0.90f)
+                        Color.White.copy(alpha = 0.30f),
+                        accentColor.copy(alpha = 0.44f),
+                        Color.White.copy(alpha = 0.14f)
                     )
                 ),
                 shape = shape
@@ -573,22 +471,10 @@ fun DepositsSalesNetBalanceCard(
     modifier: Modifier = Modifier
 ) {
     val netBalance = summary.netBalance
-    val netFormatted = if (netBalance > 0.0) {
-        "+${BanglaFormatters.formatBdt(netBalance)}"
-    } else {
-        BanglaFormatters.formatBdt(netBalance)
-    }
-    val netColor = if (netBalance >= 0.0) IncomeEmerald else ExpenseCrimson
-    val positionLabel = when {
-        netBalance > 0.0 -> "Advance"
-        netBalance < 0.0 -> "Due Balance"
-        else -> "Settled"
-    }
-    val positionBg = when {
-        netBalance > 0.0 -> IncomeSurface
-        netBalance < 0.0 -> ExpenseSurface
-        else -> Color.White.copy(alpha = 0.14f)
-    }
+    val netFormatted = BanglaFormatters.formatBdt(netBalance)
+    val netColor = if (netBalance > 0.0) NeonCyan else GlassTextPrimary
+    val positionLabel = "All MPO TP+VAT"
+    val positionBg = NeonCyan.copy(alpha = 0.16f)
 
     val (syncLabel, syncColor, syncIcon) = when {
         cloudSyncState.isConnected && cloudSyncState.isSyncing ->
@@ -607,24 +493,21 @@ fun DepositsSalesNetBalanceCard(
             )
     }
 
-    val cardShape = RoundedCornerShape(20.dp)
-    val outerModifier = if (embeddedInOuterCard) {
-        modifier
-            .fillMaxWidth()
-            .testTag("firestore_net_balance_card")
-    } else {
-        modifier
-            .fillMaxWidth()
-            .padding(horizontal = 10.dp)
-            .glossyMetallicSurface(
-                shape = cardShape,
-                accentColor = NeonCyan,
-                secondaryGlow = if (netBalance >= 0.0) NeonEmerald else ExpenseCrimson,
-                borderWidth = 1.6.dp,
-                isHero = true
-            )
-            .testTag("firestore_net_balance_card")
-    }
+    val cardShape = if (embeddedInOuterCard) RoundedCornerShape(16.dp) else RoundedCornerShape(20.dp)
+    val primaryGlassColor = if (netBalance >= 0.0) NeonCyan else NeonBlue
+    val secondaryGlassColor = if (netBalance >= 0.0) NeonBlue else ExpenseCrimson
+    val horizontalPad = if (embeddedInOuterCard) 10.dp else 10.dp
+    val outerModifier = modifier
+        .fillMaxWidth()
+        .padding(horizontal = horizontalPad)
+        .distinctTintedGlassSurface(
+            shape = cardShape,
+            primaryColor = primaryGlassColor,
+            secondaryColor = secondaryGlassColor,
+            deepTintColor = Color(0xFF082644),
+            borderWidth = if (embeddedInOuterCard) 1.4.dp else 1.6.dp
+        )
+        .testTag("firestore_net_balance_card")
     Box(modifier = outerModifier) {
         CompositionLocalProvider(LocalContentColor provides GlassTextPrimary) {
             Column(
@@ -650,8 +533,8 @@ fun DepositsSalesNetBalanceCard(
                     val connectAction = onConnectFirestore?.takeIf { !cloudSyncState.isConnected }
                     Surface(
                         shape = RoundedCornerShape(12.dp),
-                        color = CardInnerTileSolid.copy(alpha = 0.92f),
-                        border = BorderStroke(1.dp, syncColor.copy(alpha = 0.65f)),
+                        color = Color.White.copy(alpha = 0.08f),
+                        border = BorderStroke(1.dp, syncColor.copy(alpha = 0.55f)),
                         modifier = Modifier
                             .clip(RoundedCornerShape(12.dp))
                             .let { base ->
@@ -662,14 +545,24 @@ fun DepositsSalesNetBalanceCard(
                         Row(
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
-                            Icon(
-                                imageVector = syncIcon,
-                                contentDescription = syncLabel,
-                                tint = syncColor,
-                                modifier = Modifier.size(13.dp)
-                            )
+                            if (cloudSyncState.isConnected && cloudSyncState.isSyncing) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier
+                                        .size(13.dp)
+                                        .testTag("dashboard_firebase_loading_indicator"),
+                                    strokeWidth = 2.dp,
+                                    color = syncColor
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = syncIcon,
+                                    contentDescription = syncLabel,
+                                    tint = syncColor,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                            }
                             Text(
                                 text = syncLabel,
                                 style = MaterialTheme.typography.labelSmall,
@@ -703,13 +596,13 @@ fun DepositsSalesNetBalanceCard(
                     Surface(
                         shape = RoundedCornerShape(10.dp),
                         color = positionBg,
-                        border = BorderStroke(0.8.dp, netColor.copy(alpha = 0.55f))
+                        border = BorderStroke(0.8.dp, NeonCyan.copy(alpha = 0.55f))
                     ) {
                         Text(
                             text = positionLabel,
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
-                            color = if (netBalance == 0.0) GlassTextPrimary else netColor,
+                            color = NeonCyan,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                         )
                     }
@@ -785,24 +678,18 @@ fun HeroBalanceCard(
     embeddedInOuterCard: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    val cardShape = RoundedCornerShape(20.dp)
-    val outerModifier = if (embeddedInOuterCard) {
-        modifier
-            .fillMaxWidth()
-            .testTag("hero_balance_card")
-    } else {
-        modifier
-            .fillMaxWidth()
-            .padding(horizontal = 10.dp)
-            .glossyMetallicSurface(
-                shape = cardShape,
-                accentColor = NeonEmerald,
-                secondaryGlow = NeonBlue,
-                borderWidth = 1.6.dp,
-                isHero = true
-            )
-            .testTag("hero_balance_card")
-    }
+    val cardShape = if (embeddedInOuterCard) RoundedCornerShape(16.dp) else RoundedCornerShape(20.dp)
+    val outerModifier = modifier
+        .fillMaxWidth()
+        .padding(horizontal = 10.dp)
+        .distinctTintedGlassSurface(
+            shape = cardShape,
+            primaryColor = NeonPurple,
+            secondaryColor = Color(0xFFEC4899),
+            deepTintColor = Color(0xFF231142),
+            borderWidth = if (embeddedInOuterCard) 1.4.dp else 1.6.dp
+        )
+        .testTag("hero_balance_card")
     Box(modifier = outerModifier) {
         CompositionLocalProvider(LocalContentColor provides GlassTextPrimary) {
             Column(
@@ -1025,12 +912,12 @@ fun SectionPanelCard(
 fun hisabFormFieldColors(
     accentColor: Color = NeonCyan
 ): TextFieldColors = OutlinedTextFieldDefaults.colors(
-    focusedContainerColor = CardInnerTileSolid,
-    unfocusedContainerColor = CardInnerTileSolid.copy(alpha = 0.94f),
-    disabledContainerColor = CardInnerTileSolid.copy(alpha = 0.55f),
+    focusedContainerColor = Color.White.copy(alpha = 0.08f),
+    unfocusedContainerColor = Color.White.copy(alpha = 0.05f),
+    disabledContainerColor = Color.White.copy(alpha = 0.02f),
     focusedBorderColor = accentColor,
-    unfocusedBorderColor = MetallicSilverRim.copy(alpha = 0.48f),
-    disabledBorderColor = MetallicSilverRim.copy(alpha = 0.24f),
+    unfocusedBorderColor = MetallicSilverRim.copy(alpha = 0.38f),
+    disabledBorderColor = MetallicSilverRim.copy(alpha = 0.20f),
     errorBorderColor = ExpenseCrimson,
     focusedTextColor = GlassTextPrimary,
     unfocusedTextColor = GlassTextPrimary,
@@ -1056,10 +943,9 @@ fun Modifier.hisab3DFieldDepth(
     val boxHeight = (size.height - topY).coerceAtLeast(1f)
     val cr = cornerRadius.toPx()
 
-    // 3D drop shadow & extruded lower lip directly beneath the OutlinedTextField box
     drawRoundRect(
-        color = Color(0xFF01040B).copy(alpha = 0.82f),
-        topLeft = Offset(1.dp.toPx(), topY + 3.5.dp.toPx()),
+        color = Color.Black.copy(alpha = 0.18f),
+        topLeft = Offset(1.dp.toPx(), topY + 2.5.dp.toPx()),
         size = Size((size.width - 2.dp.toPx()).coerceAtLeast(1f), boxHeight),
         cornerRadius = CornerRadius(cr, cr)
     )
@@ -1067,25 +953,24 @@ fun Modifier.hisab3DFieldDepth(
         brush = Brush.horizontalGradient(
             colors = listOf(
                 Color.Transparent,
-                accentColor.copy(alpha = 0.42f),
-                MetallicSilverRim.copy(alpha = 0.32f),
-                accentColor.copy(alpha = 0.42f),
+                accentColor.copy(alpha = 0.30f),
+                MetallicSilverRim.copy(alpha = 0.24f),
+                accentColor.copy(alpha = 0.30f),
                 Color.Transparent
             )
         ),
-        topLeft = Offset(2.dp.toPx(), topY + 2.dp.toPx()),
+        topLeft = Offset(2.dp.toPx(), topY + 1.5.dp.toPx()),
         size = Size((size.width - 4.dp.toPx()).coerceAtLeast(1f), boxHeight),
         cornerRadius = CornerRadius(cr, cr),
-        style = Stroke(width = 1.4.dp.toPx())
+        style = Stroke(width = 1.dp.toPx())
     )
 
     drawContent()
 
-    // Subtle upper metallic sheen inside the field box without touching the floating label
     drawRoundRect(
         brush = Brush.verticalGradient(
             colors = listOf(
-                MetallicSilverRim.copy(alpha = 0.08f),
+                Color.White.copy(alpha = 0.10f),
                 Color.Transparent
             ),
             startY = topY,
@@ -1104,11 +989,11 @@ fun Modifier.hisab3DButtonSurface(
     val shape = RoundedCornerShape(cornerRadius)
     return this
         .shadow(
-            elevation = 10.dp,
+            elevation = 4.dp,
             shape = shape,
             clip = false,
-            ambientColor = accentColor.copy(alpha = 0.62f),
-            spotColor = Color.Black.copy(alpha = 0.96f)
+            ambientColor = accentColor.copy(alpha = 0.36f),
+            spotColor = Color.Black.copy(alpha = 0.45f)
         )
         .drawWithContent {
             val cr = cornerRadius.toPx()
@@ -1116,9 +1001,9 @@ fun Modifier.hisab3DButtonSurface(
             drawRoundRect(
                 brush = Brush.verticalGradient(
                     colors = listOf(
-                        Color.White.copy(alpha = 0.24f),
+                        Color.White.copy(alpha = 0.20f),
                         Color.Transparent,
-                        Color.Black.copy(alpha = 0.36f)
+                        Color.Black.copy(alpha = 0.16f)
                     )
                 ),
                 cornerRadius = CornerRadius(cr, cr)
@@ -1126,13 +1011,13 @@ fun Modifier.hisab3DButtonSurface(
             drawRoundRect(
                 brush = Brush.linearGradient(
                     colors = listOf(
-                        MetallicSilverRim.copy(alpha = 0.78f),
-                        accentColor.copy(alpha = 0.68f),
-                        Color.Black.copy(alpha = 0.45f)
+                        Color.White.copy(alpha = 0.56f),
+                        accentColor.copy(alpha = 0.54f),
+                        Color.White.copy(alpha = 0.20f)
                     )
                 ),
                 cornerRadius = CornerRadius(cr, cr),
-                style = Stroke(width = 1.2.dp.toPx())
+                style = Stroke(width = 1.1.dp.toPx())
             )
         }
 }
@@ -1143,11 +1028,11 @@ fun Modifier.hisab3DSegmentedShell(
 ): Modifier {
     val shape = RoundedCornerShape(cornerRadius)
     return this.shadow(
-        elevation = 6.dp,
+        elevation = 4.dp,
         shape = shape,
         clip = false,
-        ambientColor = accentColor.copy(alpha = 0.40f),
-        spotColor = Color.Black.copy(alpha = 0.90f)
+        ambientColor = accentColor.copy(alpha = 0.30f),
+        spotColor = Color.Black.copy(alpha = 0.40f)
     )
 }
 
@@ -1155,10 +1040,10 @@ fun Modifier.hisab3DSegmentedShell(
 fun hisabFilterChipColors(
     accentColor: Color = NeonCyan
 ) = FilterChipDefaults.filterChipColors(
-    containerColor = CardInnerTileSolid,
+    containerColor = Color.White.copy(alpha = 0.06f),
     labelColor = GlassTextSecondary,
     iconColor = GlassTextSecondary,
-    selectedContainerColor = accentColor.copy(alpha = 0.26f),
+    selectedContainerColor = accentColor.copy(alpha = 0.22f),
     selectedLabelColor = Color.White,
     selectedLeadingIconColor = accentColor
 )
@@ -1296,6 +1181,7 @@ fun StylishBottomNavBar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .selectableGroup()
                     .padding(horizontal = 6.dp, vertical = 5.dp)
                     .height(54.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -1310,9 +1196,9 @@ fun StylishBottomNavBar(
                             .background(
                                 Brush.linearGradient(
                                     colors = listOf(
-                                        NeonCyan.copy(alpha = 0.28f),
-                                        NeonBlue.copy(alpha = 0.34f),
-                                        Color(0xFF0B1C38)
+                                        Color.White.copy(alpha = 0.16f),
+                                        NeonCyan.copy(alpha = 0.20f),
+                                        NeonBlue.copy(alpha = 0.18f)
                                     )
                                 )
                             )
@@ -1340,7 +1226,11 @@ fun StylishBottomNavBar(
                             .fillMaxHeight()
                             .padding(horizontal = 2.dp)
                             .clip(pillShape)
-                            .clickable(onClick = item.onClick)
+                            .selectable(
+                                selected = item.selected,
+                                onClick = item.onClick,
+                                role = Role.Tab
+                            )
                             .testTag(item.testTag),
                         contentAlignment = Alignment.Center
                     ) {

@@ -1,0 +1,471 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#060d1b" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>Rafiqul Islam — RANGPUR DEPOT Web &amp; Mobile App</title>
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png" />
+  <link rel="apple-touch-icon" href="./icon-192.png" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="bg-orb bg-orb-1" aria-hidden="true"></div>
+  <div class="bg-orb bg-orb-2" aria-hidden="true"></div>
+
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="brand-cluster">
+        <div class="brand-badge" aria-hidden="true">NETAI</div>
+        <div>
+          <h1 class="brand-title">RANGPUR DEPOT</h1>
+          <p class="brand-subtitle">Rafiqul Islam &bull; Web Portal &amp; Team Ledger</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <div class="mode-switch" role="group" aria-label="Layout Mode">
+          <button id="modeWebsiteBtn" type="button" class="mode-btn active">Website</button>
+          <button id="modeMobileBtn" type="button" class="mode-btn">Mobile</button>
+        </div>
+        <button id="installPwaBtn" type="button" class="btn btn-cyan btn-sm hidden">
+          Install App
+        </button>
+        <a id="openAppDeepLinkBtn" class="btn btn-outline btn-sm" href="hisabkhata://login">
+          Android App
+        </a>
+        <a id="downloadApkTopBtn" class="btn btn-primary btn-sm" href="https://github.com/netaichandroroy-droid/Netai-/raw/main/apk/Rafiqul-Islam.apk" target="_blank" rel="noopener">
+          Download APK
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main class="container main-content">
+    <!-- Hero & App Link Banner -->
+    <section class="glass-card hero-card">
+      <div class="hero-grid">
+        <div>
+          <span id="apkVersionBadge" class="pill pill-cyan">Checking latest build...</span>
+          <h2 class="hero-heading">Mobile App &amp; Cloud Ledger Website</h2>
+          <p class="hero-copy">
+            Access Rangpur Depot balances, AM/MPO/ASM/RSM team hierarchy, monthly sales, and member deposit slips from any browser—or open directly inside the Android mobile app.
+          </p>
+          <div class="action-row">
+            <a id="downloadApkHeroBtn" class="btn btn-primary" href="https://github.com/netaichandroroy-droid/Netai-/raw/main/apk/Rafiqul-Islam.apk" target="_blank" rel="noopener">
+              Download Android APK
+            </a>
+            <a id="openAppHeroBtn" class="btn btn-emerald" href="hisabkhata://login">
+              Launch Mobile App
+            </a>
+            <button id="scrollLoginBtn" type="button" class="btn btn-outline">
+              Web Sign In
+            </button>
+          </div>
+          <p id="memberDeepLinkBanner" class="deep-link-note hidden"></p>
+        </div>
+
+        <div class="sync-panel">
+          <div class="sync-header">
+            <span class="sync-title">Data &amp; Cloud Connection</span>
+            <span id="cloudStatusPill" class="pill pill-muted">Local Mode</span>
+          </div>
+          <p id="cloudStatusText" class="sync-desc">
+            Connect with Google Sign-In to sync live with your Android app, or import your <code>rafiqul-hisab-full-backup.json</code> file.
+          </p>
+          <div class="sync-buttons">
+            <button id="googleCloudSignInBtn" type="button" class="btn btn-cyan btn-sm">
+              Google Cloud Sync
+            </button>
+            <button id="googleCloudRefreshBtn" type="button" class="btn btn-outline btn-sm hidden">
+              Sync Now
+            </button>
+            <button id="googleCloudSignOutBtn" type="button" class="btn btn-danger-outline btn-sm hidden">
+              Disconnect Cloud
+            </button>
+            <label class="btn btn-outline btn-sm file-label" for="backupJsonInput">
+              Import JSON Backup
+            </label>
+            <input id="backupJsonInput" type="file" accept=".json,application/json" hidden />
+            <button id="exportJsonBtn" type="button" class="btn btn-outline btn-sm">
+              Export JSON
+            </button>
+          </div>
+          <p id="cloudErrorBox" class="error-inline hidden"></p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Login Card (Shown when signed out) -->
+    <section id="loginSection" class="glass-card login-card">
+      <div class="section-head">
+        <h3>Web Portal Sign In</h3>
+        <span class="pill pill-purple">Admin &amp; Member Login</span>
+      </div>
+      <p class="muted-note">
+        Default Admin ID: <strong>rangpur</strong> / Password: <strong>rangpur</strong> (or your synced Admin password). Members sign in with their Member Code.
+      </p>
+      <form id="loginForm" class="form-grid" novalidate>
+        <div class="field">
+          <label for="loginIdInput">Login ID / Member Code</label>
+          <input id="loginIdInput" type="text" autocomplete="username" placeholder="e.g. rangpur or M101" required />
+        </div>
+        <div class="field">
+          <label for="loginPasswordInput">Password</label>
+          <div class="pw-wrap">
+            <input id="loginPasswordInput" type="password" autocomplete="current-password" placeholder="Enter password" required />
+            <button id="togglePasswordVisBtn" type="button" class="btn-icon" aria-label="Show or hide password">Show</button>
+          </div>
+        </div>
+        <div class="form-actions">
+          <button type="submit" class="btn btn-primary">Sign In to Portal</button>
+        </div>
+      </form>
+      <p id="loginErrorText" class="error-inline hidden"></p>
+    </section>
+
+    <!-- Authenticated Workspace -->
+    <section id="portalSection" class="hidden">
+      <div class="glass-card session-bar">
+        <div>
+          <span id="sessionRoleBadge" class="pill pill-emerald">Admin</span>
+          <strong id="sessionTitle" class="session-title">RANGPUR DEPOT</strong>
+          <span id="sessionSubtitle" class="session-sub"></span>
+        </div>
+        <div class="session-actions">
+          <button id="printReportBtn" type="button" class="btn btn-outline btn-sm">Print / Save PDF</button>
+          <button id="logoutBtn" type="button" class="btn btn-danger-outline btn-sm">Log Out</button>
+        </div>
+      </div>
+
+      <nav class="tab-bar" role="tablist" aria-label="Portal sections">
+        <button class="tab-btn active" data-tab="overview" role="tab" aria-selected="true">Home &amp; Team</button>
+        <button class="tab-btn" data-tab="transactions" role="tab" aria-selected="false">Ledger</button>
+        <button class="tab-btn" data-tab="deposits" role="tab" aria-selected="false">Taka Joma</button>
+        <button class="tab-btn" data-tab="sales" role="tab" aria-selected="false">Monthly Sales</button>
+        <button class="tab-btn" data-tab="links" role="tab" aria-selected="false">Website &amp; App Links</button>
+      </nav>
+
+      <!-- Tab: Overview & Team Hierarchy -->
+      <div id="tab-overview" class="tab-panel active">
+        <div class="metrics-grid">
+          <article class="metric-tile tile-cyan">
+            <span class="metric-label">Net Balance (All MPO TP+VAT)</span>
+            <strong id="metricNetBalance" class="metric-value">৳0</strong>
+            <span id="metricNetSub" class="metric-sub">0 MPO sales entries</span>
+          </article>
+          <article class="metric-tile tile-purple">
+            <span class="metric-label">Ledger Total Balance</span>
+            <strong id="metricLedgerBalance" class="metric-value">৳0</strong>
+            <span id="metricLedgerSub" class="metric-sub">Income - Expense</span>
+          </article>
+          <article class="metric-tile tile-emerald">
+            <span class="metric-label">Approved Deposits</span>
+            <strong id="metricApprovedDeposits" class="metric-value">৳0</strong>
+            <span id="metricDepositCount" class="metric-sub">0 slips</span>
+          </article>
+          <article class="metric-tile tile-gold">
+            <span class="metric-label">Active Team Members</span>
+            <strong id="metricMemberCount" class="metric-value">0</strong>
+            <span id="metricMonthLabel" class="metric-sub">Current month</span>
+          </article>
+        </div>
+
+        <div class="glass-card">
+          <div class="section-head">
+            <h3>Depot &amp; Field Team Hierarchy</h3>
+            <div class="inline-controls">
+              <label for="monthFilterInput" class="sr-only">Filter month</label>
+              <input id="monthFilterInput" type="month" class="compact-input" />
+            </div>
+          </div>
+          <p class="muted-note">
+            MPOs are grouped by Area with their AM directly below them; Depot ASM &amp; RSM appear at the bottom.
+          </p>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th>Role</th>
+                  <th>Code</th>
+                  <th>Area / Depot</th>
+                  <th class="num">TP+VAT Sales</th>
+                  <th class="num">Deposits</th>
+                  <th class="num">Dues</th>
+                </tr>
+              </thead>
+              <tbody id="teamHierarchyBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div id="adminAddMemberCard" class="glass-card hidden">
+          <div class="section-head">
+            <h3>Add Team Member</h3>
+            <span class="pill pill-emerald">Admin Control</span>
+          </div>
+          <form id="memberForm" class="form-grid four-col">
+            <div class="field">
+              <label for="memberNameInput">Full Name</label>
+              <input id="memberNameInput" type="text" maxlength="80" placeholder="e.g. Rahim Uddin" required />
+            </div>
+            <div class="field">
+              <label for="memberRoleInput">Designation</label>
+              <select id="memberRoleInput">
+                <option value="MPO">MPO</option>
+                <option value="AM">AM</option>
+                <option value="ASM">ASM</option>
+                <option value="RSM">RSM</option>
+                <option value="SR">SR</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="memberCodeInput">Code (Login ID)</label>
+              <input id="memberCodeInput" type="text" maxlength="40" placeholder="e.g. M101" required />
+            </div>
+            <div class="field">
+              <label for="memberAreaInput">Area</label>
+              <input id="memberAreaInput" type="text" maxlength="80" placeholder="e.g. Rangpur Sadar" />
+            </div>
+            <div class="field">
+              <label for="memberDepotInput">Depot</label>
+              <input id="memberDepotInput" type="text" maxlength="80" value="Rangpur Depot" />
+            </div>
+            <div class="field">
+              <label for="memberPhoneInput">Phone</label>
+              <input id="memberPhoneInput" type="tel" maxlength="20" placeholder="017..." />
+            </div>
+            <div class="form-actions span-2">
+              <button type="submit" class="btn btn-emerald">Save Member</button>
+            </div>
+          </form>
+        </div>
+      </div>
+
+      <!-- Tab: Transactions -->
+      <div id="tab-transactions" class="tab-panel">
+        <div class="glass-card">
+          <div class="section-head">
+            <h3>Add Ledger Entry</h3>
+            <span class="pill pill-cyan">Syncs to Cloud when connected</span>
+          </div>
+          <form id="txForm" class="form-grid four-col">
+            <div class="field">
+              <label for="txTypeInput">Type</label>
+              <select id="txTypeInput">
+                <option value="income">Income (Deposit)</option>
+                <option value="expense">Expense</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="txAmountInput">Amount (৳)</label>
+              <input id="txAmountInput" type="number" min="1" step="any" placeholder="0" required />
+            </div>
+            <div class="field">
+              <label for="txAccountInput">Account</label>
+              <select id="txAccountInput">
+                <option value="cash">Cash</option>
+                <option value="mobile_bank">Mobile Bank</option>
+                <option value="bank">Bank</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="txDateInput">Date</label>
+              <input id="txDateInput" type="date" required />
+            </div>
+            <div class="field">
+              <label for="txCategoryInput">Category</label>
+              <input id="txCategoryInput" type="text" maxlength="60" placeholder="Deposit / Sales / Transport" required />
+            </div>
+            <div class="field span-2">
+              <label for="txNoteInput">Note</label>
+              <input id="txNoteInput" type="text" maxlength="200" placeholder="Optional note" />
+            </div>
+            <div class="form-actions">
+              <button type="submit" class="btn btn-primary">Save Entry</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="glass-card">
+          <div class="section-head">
+            <h3>Transactions</h3>
+            <button id="exportCsvBtn" type="button" class="btn btn-outline btn-sm">Download CSV</button>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Type</th>
+                  <th>Category</th>
+                  <th>Account</th>
+                  <th>Note</th>
+                  <th class="num">Amount</th>
+                </tr>
+              </thead>
+              <tbody id="transactionsBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab: Taka Joma -->
+      <div id="tab-deposits" class="tab-panel">
+        <div class="glass-card">
+          <div class="section-head">
+            <h3>Submit Taka Joma (Deposit Slip)</h3>
+          </div>
+          <form id="depositForm" class="form-grid four-col">
+            <div class="field">
+              <label for="depositMemberSelect">Member</label>
+              <select id="depositMemberSelect"></select>
+            </div>
+            <div class="field">
+              <label for="depositAmountInput">Amount (৳)</label>
+              <input id="depositAmountInput" type="number" min="1" step="any" placeholder="0" required />
+            </div>
+            <div class="field">
+              <label for="depositBankInput">Bank / Method</label>
+              <input id="depositBankInput" type="text" maxlength="120" placeholder="Sonali Bank / bKash / Cash" required />
+            </div>
+            <div class="field">
+              <label for="depositDateInput">Date</label>
+              <input id="depositDateInput" type="date" required />
+            </div>
+            <div class="field span-3">
+              <label for="depositNoteInput">Reference / Slip Note</label>
+              <input id="depositNoteInput" type="text" maxlength="300" placeholder="Optional bank slip reference" />
+            </div>
+            <div class="form-actions">
+              <button type="submit" class="btn btn-emerald">Submit Deposit</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="glass-card">
+          <div class="section-head">
+            <h3>Taka Joma Submissions</h3>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Member</th>
+                  <th>Bank / Channel</th>
+                  <th>Status</th>
+                  <th class="num">Amount</th>
+                  <th id="depositActionHeader">Action</th>
+                </tr>
+              </thead>
+              <tbody id="depositsBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab: Monthly Sales -->
+      <div id="tab-sales" class="tab-panel">
+        <div id="adminAddSalesCard" class="glass-card hidden">
+          <div class="section-head">
+            <h3>Add / Update Monthly Sales</h3>
+            <span class="pill pill-purple">Updates Net Balance</span>
+          </div>
+          <form id="salesForm" class="form-grid four-col">
+            <div class="field">
+              <label for="salesMemberSelect">Member</label>
+              <select id="salesMemberSelect"></select>
+            </div>
+            <div class="field">
+              <label for="salesMonthInput">Month</label>
+              <input id="salesMonthInput" type="month" required />
+            </div>
+            <div class="field">
+              <label for="salesTpInput">TP Sales (৳)</label>
+              <input id="salesTpInput" type="number" min="0" step="any" placeholder="0" required />
+            </div>
+            <div class="field">
+              <label for="salesTpVatInput">TP + VAT Sales (৳)</label>
+              <input id="salesTpVatInput" type="number" min="0" step="any" placeholder="0" required />
+            </div>
+            <div class="form-actions">
+              <button type="submit" class="btn btn-primary">Save Sales</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="glass-card">
+          <div class="section-head">
+            <h3>Monthly Sales Records</h3>
+            <span id="salesMonthTotalBadge" class="pill pill-cyan">৳0</span>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Month</th>
+                  <th>Code</th>
+                  <th>Name</th>
+                  <th class="num">TP Sales</th>
+                  <th class="num">TP + VAT Sales</th>
+                </tr>
+              </thead>
+              <tbody id="salesBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab: Website & App Links -->
+      <div id="tab-links" class="tab-panel">
+        <div class="glass-card">
+          <div class="section-head">
+            <h3>Website &amp; Mobile App Deep Links</h3>
+            <span class="pill pill-emerald">Linked to Android App</span>
+          </div>
+          <p class="muted-note">
+            Share the personal website link with any team member. On mobile, tapping it opens this website or launches their Android app directly with their Code pre-filled.
+          </p>
+          <div class="link-builder-grid">
+            <div class="field">
+              <label for="inviteMemberSelect">Generate Link for Member</label>
+              <select id="inviteMemberSelect"></select>
+            </div>
+            <div class="field">
+              <label for="generatedInviteUrl">Shareable Website &amp; App Link</label>
+              <div class="pw-wrap">
+                <input id="generatedInviteUrl" type="text" readonly />
+                <button id="copyInviteUrlBtn" type="button" class="btn btn-cyan btn-sm">Copy</button>
+              </div>
+            </div>
+          </div>
+          <div class="action-row">
+            <a id="launchGeneratedAppLink" class="btn btn-emerald" href="hisabkhata://login">Open in Android App</a>
+            <a id="downloadApkLinkTabBtn" class="btn btn-primary" href="https://github.com/netaichandroroy-droid/Netai-/raw/main/apk/Rafiqul-Islam.apk" target="_blank" rel="noopener">Download Android APK</a>
+            <a class="btn btn-outline" href="https://github.com/netaichandroroy-droid/Netai-/releases" target="_blank" rel="noopener">GitHub Releases</a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <nav id="mobileBottomNav" class="mobile-bottom-nav hidden" aria-label="Mobile navigation">
+    <button class="mobile-nav-btn active" data-tab="overview" type="button">Home</button>
+    <button class="mobile-nav-btn" data-tab="transactions" type="button">Ledger</button>
+    <button class="mobile-nav-btn" data-tab="deposits" type="button">Joma</button>
+    <button class="mobile-nav-btn" data-tab="sales" type="button">Sales</button>
+    <button class="mobile-nav-btn" data-tab="links" type="button">Links</button>
+  </nav>
+
+  <footer class="container site-footer">
+    <p>RANGPUR DEPOT &bull; Rafiqul Islam Web Portal &amp; Companion Android App</p>
+  </footer>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

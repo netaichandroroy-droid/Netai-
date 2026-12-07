@@ -334,4 +334,104 @@ class ReportAnalyticsUnitTest {
         assertEquals(1, amReport.rows.size)
         assertEquals("Mirpur", amReport.rows.single().title)
     }
+
+    @Test
+    fun `150 members and 300 records compute consistent summaries and scoped reports`() {
+        val largeMembers = (1..150).map { i ->
+            val depot = listOf("Dhaka", "Bogura", "Rangpur")[i % 3]
+            val area = listOf("North", "South", "East", "West")[i % 4]
+            val designation = when {
+                i % 30 == 0 -> "RSM"
+                i % 20 == 0 -> "RSC"
+                i % 15 == 0 -> "ASM"
+                i % 10 == 0 -> "AM"
+                else -> "MPO"
+            }
+            Member(
+                id = "m_$i",
+                name = "Member $i",
+                designation = designation,
+                phone = "01700${i.toString().padStart(6, '0')}",
+                depot = depot,
+                code = "C-${1000 + i}",
+                area = area,
+                isActive = true
+            )
+        }
+        val largeSales = (1..300).map { s ->
+            val idx = ((s - 1) % 150) + 1
+            val month = if (s <= 150) "2026-11" else "2026-10"
+            MonthlySalesRecord(
+                id = "s_$s",
+                yearMonth = month,
+                code = "C-${1000 + idx}",
+                name = "Member $idx",
+                tpSales = 1_000.0,
+                tpPlusVat = 1_150.0
+            )
+        }
+        val largeSubmissions = (1..300).map { j ->
+            val idx = ((j - 1) % 150) + 1
+            val status = if (j % 5 == 0) TakaJomaStatus.PENDING else TakaJomaStatus.APPROVED
+            MemberTakaJoma(
+                id = "j_$j",
+                memberId = "m_$idx",
+                name = "Member $idx",
+                code = "C-${1000 + idx}",
+                depot = listOf("Dhaka", "Bogura", "Rangpur")[idx % 3],
+                designation = "MPO",
+                area = listOf("North", "South", "East", "West")[idx % 4],
+                amount = 500.0,
+                date = "2026-11-${((j % 28) + 1).toString().padStart(2, '0')}",
+                approvalStatus = status.wireValue
+            )
+        }
+
+        val summaries = com.example.model.MemberSalesDuesCalculator.buildAllMemberSummaries(
+            members = largeMembers,
+            monthlySales = largeSales,
+            submissions = largeSubmissions
+        )
+        assertEquals(150, summaries.size)
+        val singleM1 = com.example.model.MemberSalesDuesCalculator.calculateForMember(
+            member = largeMembers.first(),
+            monthlySales = largeSales,
+            submissions = largeSubmissions
+        )
+        assertEquals(singleM1, summaries.first { it.memberId == largeMembers.first().id })
+
+        val items = ReportAnalyticsCalculator.buildScopedMemberItems(
+            members = largeMembers,
+            monthlySales = largeSales,
+            submissions = largeSubmissions,
+            selectedMonth = "2026-11",
+            periodScope = ReportPeriodScope.SELECTED_MONTH
+        )
+        assertEquals(150, items.size)
+
+        val mpoFromItems = ReportAnalyticsCalculator.buildMpoReportFromItems(items, onlyMpoDesignation = true)
+        val mpoDirect = ReportAnalyticsCalculator.buildMpoReport(
+            members = largeMembers,
+            monthlySales = largeSales,
+            submissions = largeSubmissions,
+            selectedMonth = "2026-11",
+            periodScope = ReportPeriodScope.SELECTED_MONTH,
+            onlyMpoDesignation = true
+        )
+        assertEquals(mpoDirect, mpoFromItems)
+
+        val depotRows = ReportAnalyticsCalculator.buildAsmDepotWiseReportFromItems(items)
+        assertEquals(3, depotRows.size)
+        val totals = ReportAnalyticsCalculator.calculateGroupTotals(depotRows)
+        assertEquals(150, totals.memberCount)
+        assertEquals(150 * 1_150.0, totals.totalTpPlusVat, 0.01)
+
+        val rscRows = ReportAnalyticsCalculator.buildAreaRoleWiseReportFromItems(
+            allItems = items,
+            roleFilter = AreaManagerRoleFilter.RSC
+        )
+        assertTrue(rscRows.hasExplicitRoleMembers)
+        assertTrue(rscRows.rows.isNotEmpty())
+    }
 }
+

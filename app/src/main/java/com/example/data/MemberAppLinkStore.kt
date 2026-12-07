@@ -38,14 +38,27 @@ class MemberAppLinkStore(context: Context) {
         return getDownloadUrl().ifBlank { DEFAULT_MEMBER_APP_URL }
     }
 
+    fun buildWebsiteLaunchUrl(memberCode: String? = null): String {
+        val base = getEffectiveMemberLink()
+        val cleanCode = memberCode?.trim().orEmpty()
+        if (cleanCode.isEmpty()) return base
+        return runCatching {
+            base.toUri()
+                .buildUpon()
+                .appendQueryParameter("member", cleanCode)
+                .build()
+                .toString()
+        }.getOrDefault(base)
+    }
+
     fun buildMemberInviteText(memberCode: String? = null): String {
-        val link = getEffectiveMemberLink()
+        val link = buildWebsiteLaunchUrl(memberCode)
         val idLine = if (!memberCode.isNullOrBlank()) {
             "\nLogin ID: ${memberCode.trim()}\nPassword: ${memberCode.trim()} (or your updated password)"
         } else {
             "\nLogin rule: Use your member Code as both Login ID and initial Password."
         }
-        return "Member Mobile App & Login Link: $link$idLine"
+        return "Website & Mobile App Link: $link$idLine"
     }
 
     fun saveDownloadUrl(rawUrl: String): Result<String> {
@@ -115,7 +128,8 @@ class MemberAppLinkStore(context: Context) {
 
     companion object {
         private val storeLock = Any()
-        const val DEFAULT_MEMBER_APP_URL = "https://ais-pre-ki27a5iyxvtqdalsscbv2a-223515846545.asia-east1.run.app"
+        const val DEFAULT_MEMBER_APP_URL = "https://netaichandroroy-droid.github.io/Netai-/"
+        const val DEFAULT_WEBSITE_URL = DEFAULT_MEMBER_APP_URL
         private const val PREFS_NAME = "hisab_member_app_link_prefs"
         private const val KEY_DOWNLOAD_URL = "member_app_download_url"
         private const val VAULT_SECTION = "member_app_download_url"

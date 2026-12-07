@@ -22,9 +22,14 @@ class MonthlySalesStore(context: Context) {
     }
 
     private fun loadAllLocked(): List<MonthlySalesRecord> {
+        val dirPath = appContext.filesDir.absolutePath
         val rawFromPrefs = if (prefs.contains(KEY_SALES_RECORDS)) prefs.getString(KEY_SALES_RECORDS, null) else null
+        if (cachedDirPath == dirPath && rawFromPrefs != null && rawFromPrefs == cachedRawPrefsJson) {
+            cachedItems?.let { return it }
+        }
         val parsedFromPrefs = rawFromPrefs?.let { parseSalesJson(it) }
         if (parsedFromPrefs != null) {
+            updateCacheLocked(dirPath, rawFromPrefs, parsedFromPrefs)
             return parsedFromPrefs
         }
         val rawFromVault = DurableLocalVault.getSection(appContext, VAULT_SECTION)
@@ -33,8 +38,10 @@ class MonthlySalesStore(context: Context) {
             prefs.edit(commit = true) {
                 putString(KEY_SALES_RECORDS, rawFromVault)
             }
+            updateCacheLocked(dirPath, rawFromVault, parsedFromVault)
             return parsedFromVault
         }
+        updateCacheLocked(dirPath, null, emptyList())
         return emptyList()
     }
 
@@ -94,6 +101,7 @@ class MonthlySalesStore(context: Context) {
     }
 
     private fun saveAllLocked(records: List<MonthlySalesRecord>): Boolean {
+        val dirPath = appContext.filesDir.absolutePath
         val sorted = sortRecords(records)
         val array = JSONArray()
         for (item in sorted) {
@@ -109,9 +117,18 @@ class MonthlySalesStore(context: Context) {
             array.put(obj)
         }
         val json = array.toString()
+        val existingPrefsJson = if (prefs.contains(KEY_SALES_RECORDS)) prefs.getString(KEY_SALES_RECORDS, null) else null
+        if (existingPrefsJson == json && cachedDirPath == dirPath && cachedRawPrefsJson == json) {
+            updateCacheLocked(dirPath, json, sorted)
+            return true
+        }
         val prefsOk = prefs.edit().putString(KEY_SALES_RECORDS, json).commit()
         val vaultOk = DurableLocalVault.putSection(appContext, VAULT_SECTION, json)
-        return prefsOk || vaultOk
+        val ok = prefsOk || vaultOk
+        if (ok) {
+            updateCacheLocked(dirPath, json, sorted)
+        }
+        return ok
     }
 
     fun tryUploadForMonth(
@@ -204,8 +221,17 @@ class MonthlySalesStore(context: Context) {
         )
     }
 
+    private fun updateCacheLocked(dirPath: String, rawJson: String?, items: List<MonthlySalesRecord>) {
+        cachedDirPath = dirPath
+        cachedRawPrefsJson = rawJson
+        cachedItems = items
+    }
+
     companion object {
         private val storeLock = Any()
+        private var cachedDirPath: String? = null
+        private var cachedRawPrefsJson: String? = null
+        private var cachedItems: List<MonthlySalesRecord>? = null
         private const val PREFS_NAME = "hisab_monthly_sales_prefs"
         private const val KEY_SALES_RECORDS = "sales_records_json"
         private const val VAULT_SECTION = "monthly_sales_json"

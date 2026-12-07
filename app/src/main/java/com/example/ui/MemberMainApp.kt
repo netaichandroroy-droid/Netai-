@@ -29,10 +29,12 @@ import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Payments
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
@@ -40,6 +42,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -89,7 +92,10 @@ import com.example.ui.screens.MemberProfileScreen
 import com.example.ui.screens.MemberTakaJomaScreen
 import com.example.ui.screens.OnlinePaymentScreen
 import com.example.ui.screens.TransactionModalSheet
+import com.example.ui.theme.SilverBackground
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 private enum class MemberTab(val label: String) {
     HOME("Home"),
@@ -110,7 +116,8 @@ fun MemberMainApp(
     onToggleAutoUpdate: (Boolean) -> Unit = {},
     onCheckAppUpdate: () -> Unit = {},
     onCompleteAppUpdate: () -> Unit = {},
-    onOpenAppUpdateLink: (() -> Unit)? = null
+    onOpenAppUpdateLink: (() -> Unit)? = null,
+    onOpenWebsiteMode: ((String?, String?) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val localStore = remember(context) { LocalTransactionStore(context) }
@@ -150,6 +157,7 @@ fun MemberMainApp(
     val monthlySales by viewModel.monthlySales.collectAsStateWithLifecycle()
     val controls by viewModel.controls.collectAsStateWithLifecycle()
     val cloudSyncState by viewModel.cloudSyncState.collectAsStateWithLifecycle()
+    val isFetchingData by viewModel.isFetchingData.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
 
     var activeMember by remember(initialMember) { mutableStateOf(initialMember) }
@@ -161,12 +169,11 @@ fun MemberMainApp(
     var activeSuccessSeq by remember { mutableStateOf(0L) }
 
     LaunchedEffect(activeMember.id, selectedTab, cloudSyncState.lastSyncedAtMs) {
-        memberStore.findById(activeMember.id)?.let { latest ->
-            if (latest != activeMember) {
-                activeMember = latest
-            }
+        val latest = withContext(Dispatchers.IO) { memberStore.findById(activeMember.id) }
+        if (latest != null && latest != activeMember) {
+            activeMember = latest
         }
-        viewModel.refreshSharedData()
+        viewModel.refreshSharedDataAsync()
     }
 
     LaunchedEffect(controls.snackbarMessage, controls.feedbackSequence) {
@@ -214,7 +221,16 @@ fun MemberMainApp(
             topBar = {
                 MemberTopAppBar(
                     member = activeMember,
-                    onProfileClick = { selectedTab = MemberTab.PROFILE }
+                    onProfileClick = { selectedTab = MemberTab.PROFILE },
+                    onOpenWebsiteMode = {
+                        val store = com.example.data.MemberAppLinkStore(context)
+                        val url = store.buildWebsiteLaunchUrl(activeMember.code)
+                        if (onOpenWebsiteMode != null) {
+                            onOpenWebsiteMode(url, activeMember.code)
+                        } else {
+                            com.example.data.MemberAppLinkStore.openUrlSafely(context, url)
+                        }
+                    }
                 )
             },
             bottomBar = {
@@ -244,7 +260,7 @@ fun MemberMainApp(
                 if (useRail) {
                     NavigationRail(
                         modifier = Modifier.fillMaxHeight(),
-                        containerColor = Color(0xFF0A1324).copy(alpha = 0.92f)
+                        containerColor = SilverBackground
                     ) {
                         MemberTab.entries.forEach { tab ->
                             val selected = selectedTab == tab
@@ -272,7 +288,8 @@ fun MemberMainApp(
                             monthlySales = monthlySales,
                             selectedSalesMonth = controls.salesMonth,
                             onShiftSalesMonth = viewModel::shiftSalesMonth,
-                            onOpenTakaJomaForm = { selectedTab = MemberTab.TAKA_JOMA }
+                            onOpenTakaJomaForm = { selectedTab = MemberTab.TAKA_JOMA },
+                            isLoading = isFetchingData
                         )
 
                         MemberTab.TRANSACTIONS -> MemberLendenScreen(
@@ -309,6 +326,15 @@ fun MemberMainApp(
                             transactionCount = transactions.size,
                             onOpenChangePassword = { showChangePasswordDialog = true },
                             onLogout = onMemberLogout,
+                            onOpenWebsite = {
+                                val store = com.example.data.MemberAppLinkStore(context)
+                                val url = store.buildWebsiteLaunchUrl(activeMember.code)
+                                if (onOpenWebsiteMode != null) {
+                                    onOpenWebsiteMode(url, activeMember.code)
+                                } else {
+                                    com.example.data.MemberAppLinkStore.openUrlSafely(context, url)
+                                }
+                            },
                             appUpdateState = appUpdateState,
                             onToggleAutoUpdate = onToggleAutoUpdate,
                             onCheckAppUpdate = onCheckAppUpdate,
@@ -372,7 +398,8 @@ fun MemberMainApp(
 @Composable
 private fun MemberTopAppBar(
     member: Member,
-    onProfileClick: () -> Unit
+    onProfileClick: () -> Unit,
+    onOpenWebsiteMode: () -> Unit = {}
 ) {
     GlassTopBarContainer {
         Row(
@@ -394,8 +421,22 @@ private fun MemberTopAppBar(
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
             )
+            IconButton(
+                onClick = onOpenWebsiteMode,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("member_top_website_mode_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Language,
+                    contentDescription = "Website Mode",
+                    tint = com.example.ui.theme.BrandDeep,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
         }
     }
 }

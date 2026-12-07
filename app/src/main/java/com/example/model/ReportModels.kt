@@ -252,12 +252,34 @@ object ReportAnalyticsCalculator {
             selectedMonth = selectedMonth,
             periodScope = periodScope
         )
+        return buildMpoReportFromItems(allItems, onlyMpoDesignation)
+    }
+
+    private val reportItemHierarchyComparator = Comparator<MemberReportItem> { a, b ->
+        MemberSalesDuesCalculator.compareByTeamHierarchy(
+            desigA = a.designation,
+            areaA = a.summary.area,
+            depotA = a.summary.depot,
+            nameA = a.summary.name,
+            codeA = a.summary.code,
+            desigB = b.designation,
+            areaB = b.summary.area,
+            depotB = b.summary.depot,
+            nameB = b.summary.name,
+            codeB = b.summary.code
+        )
+    }
+
+    fun buildMpoReportFromItems(
+        allItems: List<MemberReportItem>,
+        onlyMpoDesignation: Boolean = true
+    ): MpoReportResult {
         val hasExplicitMpo = allItems.any { isMpoDesignation(it.designation) }
         val filtered = if (onlyMpoDesignation && hasExplicitMpo) {
             allItems.filter { isMpoDesignation(it.designation) }
         } else {
             allItems
-        }
+        }.sortedWith(reportItemHierarchyComparator)
         return MpoReportResult(
             items = filtered,
             filteredByMpoDesignation = onlyMpoDesignation && hasExplicitMpo,
@@ -279,6 +301,12 @@ object ReportAnalyticsCalculator {
             selectedMonth = selectedMonth,
             periodScope = periodScope
         )
+        return buildAsmDepotWiseReportFromItems(allItems)
+    }
+
+    fun buildAsmDepotWiseReportFromItems(
+        allItems: List<MemberReportItem>
+    ): List<GroupedReportRow> {
         if (allItems.isEmpty()) return emptyList()
 
         val groups = linkedMapOf<String, MutableList<MemberReportItem>>()
@@ -346,19 +374,20 @@ object ReportAnalyticsCalculator {
             selectedMonth = selectedMonth,
             periodScope = periodScope
         )
+        return buildAsmNameWiseReportFromItems(allItems, scopeMode)
+    }
+
+    fun buildAsmNameWiseReportFromItems(
+        allItems: List<MemberReportItem>,
+        scopeMode: AsmNameReportScope = AsmNameReportScope.DEPOT_TEAM
+    ): AsmNameReportResult {
         if (allItems.isEmpty()) {
             return AsmNameReportResult(rows = emptyList(), hasExplicitAsmMembers = false)
         }
 
         val asmItems = allItems.filter { isAsmDesignation(it.designation) }
         if (asmItems.isEmpty()) {
-            val fallbackRows = buildAsmDepotWiseReport(
-                members = members,
-                monthlySales = monthlySales,
-                submissions = submissions,
-                selectedMonth = selectedMonth,
-                periodScope = periodScope
-            )
+            val fallbackRows = buildAsmDepotWiseReportFromItems(allItems)
             return AsmNameReportResult(
                 rows = fallbackRows,
                 hasExplicitAsmMembers = false,
@@ -366,43 +395,55 @@ object ReportAnalyticsCalculator {
             )
         }
 
+        // Pre-index ASM counts and items by normalized depot and area (O(N))
+        val asmCountByDepotLower = HashMap<String, Int>()
+        for (asm in asmItems) {
+            val d = MemberSalesDuesCalculator.normalizeText(asm.summary.depot).lowercase()
+            if (d.isNotEmpty()) {
+                asmCountByDepotLower[d] = (asmCountByDepotLower[d] ?: 0) + 1
+            }
+        }
+        val itemsByDepotLower = HashMap<String, MutableList<MemberReportItem>>()
+        val itemsByAreaLower = HashMap<String, MutableList<MemberReportItem>>()
+        val itemsByDepotAndAreaLower = HashMap<Pair<String, String>, MutableList<MemberReportItem>>()
+        if (scopeMode == AsmNameReportScope.DEPOT_TEAM) {
+            for (item in allItems) {
+                val d = MemberSalesDuesCalculator.normalizeText(item.summary.depot).lowercase()
+                val a = MemberSalesDuesCalculator.normalizeText(item.summary.area).lowercase()
+                if (d.isNotEmpty()) {
+                    itemsByDepotLower.getOrPut(d) { mutableListOf() }.add(item)
+                }
+                if (a.isNotEmpty()) {
+                    itemsByAreaLower.getOrPut(a) { mutableListOf() }.add(item)
+                }
+                if (d.isNotEmpty() && a.isNotEmpty()) {
+                    itemsByDepotAndAreaLower.getOrPut(d to a) { mutableListOf() }.add(item)
+                }
+            }
+        }
+
         val rows = asmItems.map { asm ->
             val asmDepot = MemberSalesDuesCalculator.normalizeText(asm.summary.depot)
             val asmArea = MemberSalesDuesCalculator.normalizeText(asm.summary.area)
+            val asmDepotLower = asmDepot.lowercase()
+            val asmAreaLower = asmArea.lowercase()
 
             val matchedMembers = when (scopeMode) {
                 AsmNameReportScope.ASM_DIRECT -> listOf(asm)
                 AsmNameReportScope.DEPOT_TEAM -> {
-                    val sameDepotAsmCount = if (asmDepot.isNotEmpty()) {
-                        asmItems.count {
-                            MemberSalesDuesCalculator.normalizeText(it.summary.depot)
-                                .equals(asmDepot, ignoreCase = true)
-                        }
+                    val sameDepotAsmCount = if (asmDepotLower.isNotEmpty()) {
+                        asmCountByDepotLower[asmDepotLower] ?: 0
                     } else {
                         0
                     }
 
                     val team = when {
-                        sameDepotAsmCount > 1 && asmDepot.isNotEmpty() && asmArea.isNotEmpty() -> {
-                            allItems.filter { item ->
-                                MemberSalesDuesCalculator.normalizeText(item.summary.depot)
-                                    .equals(asmDepot, ignoreCase = true) &&
-                                    MemberSalesDuesCalculator.normalizeText(item.summary.area)
-                                        .equals(asmArea, ignoreCase = true)
-                            }
-                        }
-                        asmDepot.isNotEmpty() -> {
-                            allItems.filter { item ->
-                                MemberSalesDuesCalculator.normalizeText(item.summary.depot)
-                                    .equals(asmDepot, ignoreCase = true)
-                            }
-                        }
-                        asmArea.isNotEmpty() -> {
-                            allItems.filter { item ->
-                                MemberSalesDuesCalculator.normalizeText(item.summary.area)
-                                    .equals(asmArea, ignoreCase = true)
-                            }
-                        }
+                        sameDepotAsmCount > 1 && asmDepotLower.isNotEmpty() && asmAreaLower.isNotEmpty() ->
+                            itemsByDepotAndAreaLower[asmDepotLower to asmAreaLower].orEmpty()
+                        asmDepotLower.isNotEmpty() ->
+                            itemsByDepotLower[asmDepotLower].orEmpty()
+                        asmAreaLower.isNotEmpty() ->
+                            itemsByAreaLower[asmAreaLower].orEmpty()
                         else -> listOf(asm)
                     }
                     (listOf(asm) + team).distinctBy { it.summary.memberId }
@@ -449,6 +490,13 @@ object ReportAnalyticsCalculator {
             selectedMonth = selectedMonth,
             periodScope = periodScope
         )
+        return buildAreaRoleWiseReportFromItems(allItems, roleFilter)
+    }
+
+    fun buildAreaRoleWiseReportFromItems(
+        allItems: List<MemberReportItem>,
+        roleFilter: AreaManagerRoleFilter = AreaManagerRoleFilter.ALL
+    ): AreaRoleReportResult {
         if (allItems.isEmpty()) {
             return AreaRoleReportResult(
                 rows = emptyList(),
@@ -472,10 +520,15 @@ object ReportAnalyticsCalculator {
         val matchingRoleMembers = allItems.filter(matchesFilterRole)
         val hasExplicitRoleMembers = matchingRoleMembers.isNotEmpty()
 
-        // Group items into Area buckets
+        // Group items into Area buckets & pre-index depot-wide leaders (O(N))
         val groups = linkedMapOf<String, MutableList<MemberReportItem>>()
+        val allDepotWideLeaders = HashMap<String, MutableList<MemberReportItem>>()
         for (item in allItems) {
             val cleanArea = MemberSalesDuesCalculator.normalizeText(item.summary.area)
+            val cleanDepotLower = MemberSalesDuesCalculator.normalizeText(item.summary.depot).lowercase()
+            if (cleanArea.isEmpty() && cleanDepotLower.isNotEmpty()) {
+                allDepotWideLeaders.getOrPut(cleanDepotLower) { mutableListOf() }.add(item)
+            }
             val key = when {
                 cleanArea.isNotEmpty() -> "AREA:${cleanArea.lowercase()}"
                 isAmDesignation(item.designation) ||
@@ -487,7 +540,6 @@ object ReportAnalyticsCalculator {
             groups.getOrPut(key) { mutableListOf() }.add(item)
         }
 
-        // Map depots led by RSM / RSC who don't have a specific area assigned
         val depotWideLeadersByRole = matchingRoleMembers
             .filter {
                 MemberSalesDuesCalculator.normalizeText(it.summary.area).isEmpty() &&
@@ -523,11 +575,7 @@ object ReportAnalyticsCalculator {
                 .distinct()
 
             val depotLeaders = groupDepotsLower.flatMap { depotKey ->
-                allItems.filter { leader ->
-                    MemberSalesDuesCalculator.normalizeText(leader.summary.area).isEmpty() &&
-                        MemberSalesDuesCalculator.normalizeText(leader.summary.depot)
-                            .equals(depotKey, ignoreCase = true)
-                }
+                allDepotWideLeaders[depotKey].orEmpty()
             }
 
             val rsmLeaders = (groupItems.filter { isRsmDesignation(it.designation) } +
@@ -605,6 +653,12 @@ object ReportAnalyticsCalculator {
             selectedMonth = selectedMonth,
             periodScope = periodScope
         )
+        return buildAmWiseReportFromItems(allItems)
+    }
+
+    fun buildAmWiseReportFromItems(
+        allItems: List<MemberReportItem>
+    ): List<GroupedReportRow> {
         if (allItems.isEmpty()) return emptyList()
 
         val groups = linkedMapOf<String, MutableList<MemberReportItem>>()
@@ -671,6 +725,12 @@ object ReportAnalyticsCalculator {
             selectedMonth = selectedMonth,
             periodScope = periodScope
         )
+        return buildRegionWiseReportFromItems(allItems)
+    }
+
+    fun buildRegionWiseReportFromItems(
+        allItems: List<MemberReportItem>
+    ): List<GroupedReportRow> {
         if (allItems.isEmpty()) return emptyList()
 
         val groups = linkedMapOf<String, MutableList<MemberReportItem>>()
@@ -747,7 +807,7 @@ object ReportAnalyticsCalculator {
             pendingJoma = pendingJoma,
             dues = dues,
             advance = advance,
-            members = groupItems.sortedByDescending { it.summary.dues }
+            members = groupItems.sortedWith(reportItemHierarchyComparator)
         )
     }
 

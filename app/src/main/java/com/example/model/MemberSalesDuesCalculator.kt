@@ -56,15 +56,113 @@ object MemberSalesDuesCalculator {
         return raw.trim().replace(Regex("\\s+"), " ")
     }
 
+    internal fun teamSectionRank(designation: String): Int {
+        return when {
+            ReportAnalyticsCalculator.isAsmDesignation(designation) ||
+                ReportAnalyticsCalculator.isRscDesignation(designation) ||
+                ReportAnalyticsCalculator.isRsmDesignation(designation) -> 1
+            else -> 0
+        }
+    }
+
+    internal fun areaRoleRank(designation: String): Int {
+        return when {
+            ReportAnalyticsCalculator.isMpoDesignation(designation) -> 0
+            ReportAnalyticsCalculator.isAmDesignation(designation) -> 2
+            else -> 1
+        }
+    }
+
+    internal fun depotBottomRoleRank(designation: String): Int {
+        return when {
+            ReportAnalyticsCalculator.isAsmDesignation(designation) -> 0
+            ReportAnalyticsCalculator.isRscDesignation(designation) -> 1
+            ReportAnalyticsCalculator.isRsmDesignation(designation) -> 2
+            else -> 3
+        }
+    }
+
+    fun compareByTeamHierarchy(
+        desigA: String,
+        areaA: String,
+        depotA: String,
+        nameA: String,
+        codeA: String,
+        desigB: String,
+        areaB: String,
+        depotB: String,
+        nameB: String,
+        codeB: String
+    ): Int {
+        val secA = teamSectionRank(desigA)
+        val secB = teamSectionRank(desigB)
+        if (secA != secB) return secA.compareTo(secB)
+
+        if (secA == 0) {
+            val normAreaA = normalizeText(areaA).lowercase()
+            val normAreaB = normalizeText(areaB).lowercase()
+            val areaBlankCmp = normAreaA.isEmpty().compareTo(normAreaB.isEmpty())
+            if (areaBlankCmp != 0) return areaBlankCmp
+            val areaCmp = normAreaA.compareTo(normAreaB)
+            if (areaCmp != 0) return areaCmp
+
+            val roleCmp = areaRoleRank(desigA).compareTo(areaRoleRank(desigB))
+            if (roleCmp != 0) return roleCmp
+        } else {
+            val normDepotA = normalizeText(depotA).lowercase()
+            val normDepotB = normalizeText(depotB).lowercase()
+            val depotBlankCmp = normDepotA.isEmpty().compareTo(normDepotB.isEmpty())
+            if (depotBlankCmp != 0) return depotBlankCmp
+            val depotCmp = normDepotA.compareTo(normDepotB)
+            if (depotCmp != 0) return depotCmp
+
+            val roleCmp = depotBottomRoleRank(desigA).compareTo(depotBottomRoleRank(desigB))
+            if (roleCmp != 0) return roleCmp
+        }
+
+        val nameCmp = normalizeText(nameA).lowercase().compareTo(normalizeText(nameB).lowercase())
+        if (nameCmp != 0) return nameCmp
+        return codeA.trim().lowercase().compareTo(codeB.trim().lowercase())
+    }
+
     fun sortMembersByArea(members: List<Member>): List<Member> {
-        return members.sortedWith(
-            compareBy<Member>(
-                { it.area.trim().isEmpty() },
-                { normalizeText(it.area).lowercase() },
-                { normalizeText(it.name).lowercase() },
-                { it.code.trim().lowercase() }
+        return members.sortedWith { a, b ->
+            compareByTeamHierarchy(
+                desigA = a.designation,
+                areaA = a.area,
+                depotA = a.depot,
+                nameA = a.name,
+                codeA = a.code,
+                desigB = b.designation,
+                areaB = b.area,
+                depotB = b.depot,
+                nameB = b.name,
+                codeB = b.code
             )
-        )
+        }
+    }
+
+    fun sortSummariesByHierarchy(
+        summaries: List<MemberSalesDuesSummary>,
+        members: List<Member>
+    ): List<MemberSalesDuesSummary> {
+        val memberById = members.associateBy { it.id }
+        return summaries.sortedWith { a, b ->
+            val memA = memberById[a.memberId]
+            val memB = memberById[b.memberId]
+            compareByTeamHierarchy(
+                desigA = memA?.designation.orEmpty(),
+                areaA = memA?.area ?: a.area,
+                depotA = memA?.depot ?: a.depot,
+                nameA = a.name,
+                codeA = a.code,
+                desigB = memB?.designation.orEmpty(),
+                areaB = memB?.area ?: b.area,
+                depotB = memB?.depot ?: b.depot,
+                nameB = b.name,
+                codeB = b.code
+            )
+        }
     }
 
     fun matchesSalesRecord(
@@ -151,15 +249,99 @@ object MemberSalesDuesCalculator {
         monthlySales: List<MonthlySalesRecord>,
         submissions: List<MemberTakaJoma>
     ): List<MemberSalesDuesSummary> {
-        val summaries = mutableListOf<MemberSalesDuesSummary>()
+        val summaries = ArrayList<MemberSalesDuesSummary>(members.size + 8)
         val matchedSalesIds = hashSetOf<String>()
         val matchedSubmissionIds = hashSetOf<String>()
 
+        // Pre-index monthly sales by normalized code and normalized name
+        val salesByCode = HashMap<String, MutableList<IndexedValue<MonthlySalesRecord>>>(monthlySales.size)
+        val salesByName = HashMap<String, MutableList<IndexedValue<MonthlySalesRecord>>>(monthlySales.size)
+        monthlySales.forEachIndexed { idx, record ->
+            val cleanCode = record.code.trim().uppercase()
+            if (cleanCode.isNotEmpty()) {
+                salesByCode.getOrPut(cleanCode) { ArrayList(2) }.add(IndexedValue(idx, record))
+            }
+            val cleanName = normalizeText(record.name).uppercase()
+            if (cleanName.isNotEmpty()) {
+                salesByName.getOrPut(cleanName) { ArrayList(2) }.add(IndexedValue(idx, record))
+            }
+        }
+
+        // Pre-index submissions by memberId, plus fallback indexes for admin_manual/blank memberId
+        val subsByMemberId = HashMap<String, MutableList<IndexedValue<MemberTakaJoma>>>(submissions.size)
+        val fallbackSubsByCode = HashMap<String, MutableList<IndexedValue<MemberTakaJoma>>>(submissions.size / 2 + 4)
+        val fallbackSubsByName = HashMap<String, MutableList<IndexedValue<MemberTakaJoma>>>(submissions.size / 2 + 4)
+        submissions.forEachIndexed { idx, entry ->
+            val mId = entry.memberId
+            if (mId.isNotBlank()) {
+                subsByMemberId.getOrPut(mId) { ArrayList(4) }.add(IndexedValue(idx, entry))
+            }
+            if (mId.isBlank() || mId == "admin_manual") {
+                val cleanCode = entry.code.trim().uppercase()
+                if (cleanCode.isNotEmpty()) {
+                    fallbackSubsByCode.getOrPut(cleanCode) { ArrayList(2) }.add(IndexedValue(idx, entry))
+                }
+                val cleanName = normalizeText(entry.name).uppercase()
+                if (cleanName.isNotEmpty()) {
+                    fallbackSubsByName.getOrPut(cleanName) { ArrayList(2) }.add(IndexedValue(idx, entry))
+                }
+            }
+        }
+
+        val perMemberSaleSeen = HashSet<Int>()
+        val perMemberSubSeen = HashSet<Int>()
+
         for (member in members) {
-            val memberSales = monthlySales.filter { matchesSalesRecord(it, member.code, member.name) }
+            val cleanCode = member.code.trim().uppercase()
+            val cleanName = normalizeText(member.name).uppercase()
+
+            val byCodeSales = if (cleanCode.isNotEmpty()) salesByCode[cleanCode] else null
+            val byNameSales = if (cleanName.isNotEmpty()) salesByName[cleanName] else null
+            val memberSales: List<MonthlySalesRecord> = when {
+                byCodeSales == null && byNameSales == null -> emptyList()
+                byCodeSales != null && byNameSales == null -> byCodeSales.map { it.value }
+                byCodeSales == null && byNameSales != null -> byNameSales.map { it.value }
+                else -> {
+                    perMemberSaleSeen.clear()
+                    val combined = ArrayList<IndexedValue<MonthlySalesRecord>>(
+                        (byCodeSales?.size ?: 0) + (byNameSales?.size ?: 0)
+                    )
+                    byCodeSales?.forEach { item ->
+                        if (perMemberSaleSeen.add(item.index)) combined.add(item)
+                    }
+                    byNameSales?.forEach { item ->
+                        if (perMemberSaleSeen.add(item.index)) combined.add(item)
+                    }
+                    if (combined.size > 1) combined.sortBy { it.index }
+                    combined.map { it.value }
+                }
+            }
             memberSales.forEach { matchedSalesIds.add(it.id) }
 
-            val memberSubs = submissions.filter { matchesSubmissionToMember(it, member) }
+            val byIdSubs = if (member.id.isNotBlank()) subsByMemberId[member.id] else null
+            val byFallbackCodeSubs = if (cleanCode.isNotEmpty()) fallbackSubsByCode[cleanCode] else null
+            val byFallbackNameSubs = if (cleanName.isNotEmpty()) fallbackSubsByName[cleanName] else null
+            val memberSubs: List<MemberTakaJoma> = when {
+                byIdSubs == null && byFallbackCodeSubs == null && byFallbackNameSubs == null -> emptyList()
+                byIdSubs != null && byFallbackCodeSubs == null && byFallbackNameSubs == null -> byIdSubs.map { it.value }
+                else -> {
+                    perMemberSubSeen.clear()
+                    val combined = ArrayList<IndexedValue<MemberTakaJoma>>(
+                        (byIdSubs?.size ?: 0) + (byFallbackCodeSubs?.size ?: 0) + (byFallbackNameSubs?.size ?: 0)
+                    )
+                    byIdSubs?.forEach { item ->
+                        if (perMemberSubSeen.add(item.index)) combined.add(item)
+                    }
+                    byFallbackCodeSubs?.forEach { item ->
+                        if (perMemberSubSeen.add(item.index)) combined.add(item)
+                    }
+                    byFallbackNameSubs?.forEach { item ->
+                        if (perMemberSubSeen.add(item.index)) combined.add(item)
+                    }
+                    if (combined.size > 1) combined.sortBy { it.index }
+                    combined.map { it.value }
+                }
+            }
             memberSubs.forEach { matchedSubmissionIds.add(it.id) }
 
             summaries.add(calculateForMember(member, memberSales, memberSubs))
@@ -169,6 +351,7 @@ object MemberSalesDuesCalculator {
         val unmatchedSubs = submissions.filterNot { it.id in matchedSubmissionIds }
 
         val extraGroups = linkedMapOf<String, Pair<MutableList<MonthlySalesRecord>, MutableList<MemberTakaJoma>>>()
+        val extraKeyByName = HashMap<String, String>(unmatchedSales.size)
         fun groupKey(code: String, name: String): String {
             val cleanCode = code.trim().uppercase()
             val cleanName = normalizeText(name).uppercase()
@@ -179,17 +362,23 @@ object MemberSalesDuesCalculator {
             val key = groupKey(sale.code, sale.name)
             val pair = extraGroups.getOrPut(key) { mutableListOf<MonthlySalesRecord>() to mutableListOf() }
             pair.first.add(sale)
+            val cleanName = normalizeText(sale.name).uppercase()
+            if (cleanName.isNotEmpty() && cleanName !in extraKeyByName) {
+                extraKeyByName[cleanName] = key
+            }
         }
         for (sub in unmatchedSubs) {
             val key = groupKey(sub.code, sub.name)
             val existingKey = if (extraGroups.containsKey(key)) {
                 key
             } else {
-                val altNameKey = "NAME:${normalizeText(sub.name).uppercase()}"
-                val foundByName = extraGroups.entries.firstOrNull { (_, value) ->
-                    value.first.any { matchesSalesRecord(it, sub.code, sub.name) }
-                }?.key
-                foundByName ?: if (extraGroups.containsKey(altNameKey)) altNameKey else key
+                val cleanSubName = normalizeText(sub.name).uppercase()
+                val foundByName = if (cleanSubName.isNotEmpty()) extraKeyByName[cleanSubName] else null
+                foundByName ?: if (cleanSubName.isNotEmpty() && extraGroups.containsKey("NAME:$cleanSubName")) {
+                    "NAME:$cleanSubName"
+                } else {
+                    key
+                }
             }
             val pair = extraGroups.getOrPut(existingKey) { mutableListOf<MonthlySalesRecord>() to mutableListOf() }
             pair.second.add(sub)
@@ -258,22 +447,70 @@ object MemberSalesDuesCalculator {
     fun calculateDepositsSalesNetSummary(
         members: List<Member>,
         monthlySales: List<MonthlySalesRecord>,
-        submissions: List<MemberTakaJoma>
+        submissions: List<MemberTakaJoma>,
+        precomputedSummaries: List<MemberSalesDuesSummary>? = null
     ): DepositsSalesNetSummary {
-        val approvedEntries = submissions.filter { it.resolvedStatus == TakaJomaStatus.APPROVED }
-        val pendingEntries = submissions.filter { it.resolvedStatus == TakaJomaStatus.PENDING }
-        val totalDeposits = approvedEntries.sumOf { it.amount.coerceAtLeast(0.0) }
-        val pendingDeposits = pendingEntries.sumOf { it.amount.coerceAtLeast(0.0) }
-        val totalSales = monthlySales.sumOf { it.tpPlusVat.coerceAtLeast(0.0) } +
-            members.sumOf { it.salesAmount.coerceAtLeast(0.0) }
-        val totalDues = buildAllMemberSummaries(members, monthlySales, submissions).sumOf { it.dues }
+        var totalDeposits = 0.0
+        var pendingDeposits = 0.0
+        var approvedCount = 0
+        for (entry in submissions) {
+            when (entry.resolvedStatus) {
+                TakaJomaStatus.APPROVED -> {
+                    totalDeposits += entry.amount.coerceAtLeast(0.0)
+                    approvedCount++
+                }
+                TakaJomaStatus.PENDING -> {
+                    pendingDeposits += entry.amount.coerceAtLeast(0.0)
+                }
+                TakaJomaStatus.REJECTED -> Unit
+            }
+        }
+        val summaries = precomputedSummaries ?: buildAllMemberSummaries(members, monthlySales, submissions)
+        val totalDues = summaries.sumOf { it.dues }
+
+        val hasExplicitMpo = members.any { ReportAnalyticsCalculator.isMpoDesignation(it.designation) }
+        val hasAnyHierarchyRole = hasExplicitMpo || members.any {
+            ReportAnalyticsCalculator.isAmDesignation(it.designation) ||
+                ReportAnalyticsCalculator.isAsmDesignation(it.designation) ||
+                ReportAnalyticsCalculator.isRscDesignation(it.designation) ||
+                ReportAnalyticsCalculator.isRsmDesignation(designation = it.designation)
+        }
+
+        val allMpoTpPlusVatSales = when {
+            hasExplicitMpo -> {
+                val mpoIds = members
+                    .filter { ReportAnalyticsCalculator.isMpoDesignation(it.designation) }
+                    .mapTo(HashSet()) { it.id }
+                summaries
+                    .filter { it.memberId in mpoIds }
+                    .sumOf { it.totalSales.coerceAtLeast(0.0) }
+            }
+            hasAnyHierarchyRole -> {
+                val managerIds = members
+                    .filter {
+                        ReportAnalyticsCalculator.isAmDesignation(it.designation) ||
+                            ReportAnalyticsCalculator.isAsmDesignation(it.designation) ||
+                            ReportAnalyticsCalculator.isRscDesignation(it.designation) ||
+                            ReportAnalyticsCalculator.isRsmDesignation(it.designation)
+                    }
+                    .mapTo(HashSet()) { it.id }
+                summaries
+                    .filter { it.memberId !in managerIds }
+                    .sumOf { it.totalSales.coerceAtLeast(0.0) }
+            }
+            else -> {
+                monthlySales.sumOf { it.tpPlusVat.coerceAtLeast(0.0) } +
+                    members.sumOf { it.salesAmount.coerceAtLeast(0.0) }
+            }
+        }
+
         return DepositsSalesNetSummary(
             totalDeposits = totalDeposits,
             pendingDeposits = pendingDeposits,
-            totalSales = totalSales,
+            totalSales = allMpoTpPlusVatSales,
             totalDues = totalDues,
-            netBalance = totalDeposits - totalSales,
-            approvedDepositCount = approvedEntries.size,
+            netBalance = allMpoTpPlusVatSales,
+            approvedDepositCount = approvedCount,
             salesRecordCount = monthlySales.size
         )
     }

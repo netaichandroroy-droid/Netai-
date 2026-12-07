@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -247,7 +249,16 @@ fun MpoWiseReportSection(
 
     fun measureCol(header: String, values: List<String>, minW: Dp, maxW: Dp): Dp {
         val headerPx = textMeasurer.measure(header, style = tableHeaderStyle).size.width
-        val maxValPx = values.maxOfOrNull { textMeasurer.measure(it.ifBlank { "-" }, style = tableBodyStyle).size.width } ?: 0
+        val sampled = values.asSequence()
+            .map { it.ifBlank { "-" } }
+            .distinct()
+            .sortedByDescending { it.length }
+            .take(15)
+        var maxValPx = 0
+        for (value in sampled) {
+            val w = textMeasurer.measure(value, style = tableBodyStyle).size.width
+            if (w > maxValPx) maxValPx = w
+        }
         return (with(density) { maxOf(headerPx, maxValPx).toDp() } + 14.dp).coerceIn(minW, maxW)
     }
 
@@ -299,6 +310,100 @@ fun MpoWiseReportSection(
                 val resolvedSalesW = salesW + (extra * 0.20f)
                 val resolvedJomaW = jomaW + (extra * 0.20f)
                 val resolvedDuesW = duesW + (extra * 0.20f)
+                val totalTableW = slW + codeW + resolvedNameW + resolvedSalesW + resolvedJomaW + resolvedDuesW + 5.dp
+                val headerRowH = 38.dp
+                val dataRowH = 42.dp
+
+                val renderMpoRow: @Composable (Int, MemberReportItem) -> Unit = { idx, item ->
+                    val rowBg = if (idx % 2 == 0) {
+                        Color.White.copy(alpha = 0.04f)
+                    } else {
+                        Color.White.copy(alpha = 0.08f)
+                    }
+                    val subInfo = listOfNotNull(
+                        item.designation.takeIf { it.isNotBlank() },
+                        item.summary.area.takeIf { it.isNotBlank() },
+                        item.summary.depot.takeIf { it.isNotBlank() }
+                    ).joinToString(" • ")
+
+                    Row(
+                        modifier = Modifier
+                            .width(totalTableW)
+                            .height(dataRowH)
+                            .background(rowBg)
+                            .clickable { inspectingMember = item }
+                            .testTag("mpo_report_row_${item.summary.memberId}"),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RTableCell(
+                            text = BanglaFormatters.toBanglaDigits((idx + 1).toString().padStart(2, '0')),
+                            width = slW,
+                            style = tableBodyStyle.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.primary,
+                            textAlign = TextAlign.Center
+                        )
+                        RVerticalBorder(borderColor)
+                        RTableCell(
+                            text = item.summary.code.ifBlank { "-" },
+                            width = codeW,
+                            style = tableBodyStyle,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                        RVerticalBorder(borderColor)
+                        Box(
+                            modifier = Modifier
+                                .width(resolvedNameW)
+                                .fillMaxHeight()
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            Column {
+                                Text(
+                                    text = item.summary.name,
+                                    style = tableBodyStyle.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (subInfo.isNotBlank()) {
+                                    Text(
+                                        text = subInfo,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                        RVerticalBorder(borderColor)
+                        RTableCell(
+                            text = BanglaFormatters.formatBdt(item.summary.totalSales),
+                            width = resolvedSalesW,
+                            style = tableBodyStyle.copy(fontWeight = FontWeight.Medium),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            textAlign = TextAlign.End
+                        )
+                        RVerticalBorder(borderColor)
+                        RTableCell(
+                            text = BanglaFormatters.formatBdt(item.summary.approvedJoma),
+                            width = resolvedJomaW,
+                            style = tableBodyStyle.copy(fontWeight = FontWeight.Bold),
+                            color = IncomeEmerald,
+                            textAlign = TextAlign.End
+                        )
+                        RVerticalBorder(borderColor)
+                        RTableCell(
+                            text = BanglaFormatters.formatBdt(item.summary.dues),
+                            width = resolvedDuesW,
+                            style = tableBodyStyle.copy(fontWeight = FontWeight.Bold),
+                            color = if (item.summary.dues > 0.0) ExpenseCrimson else IncomeEmerald,
+                            textAlign = TextAlign.End
+                        )
+                    }
+                    HorizontalDivider(modifier = Modifier.width(totalTableW), thickness = 1.dp, color = borderColor)
+                }
 
                 Box(
                     modifier = Modifier
@@ -308,8 +413,9 @@ fun MpoWiseReportSection(
                     Column(modifier = Modifier.border(1.dp, borderColor)) {
                         Row(
                             modifier = Modifier
-                                .height(IntrinsicSize.Min)
-                                .background(MaterialTheme.colorScheme.primaryContainer),
+                                .width(totalTableW)
+                                .height(headerRowH)
+                                .background(NeonCyan.copy(alpha = 0.14f)),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             RTableHeaderCell("SL", slW, tableHeaderStyle, TextAlign.Center)
@@ -324,103 +430,33 @@ fun MpoWiseReportSection(
                             RVerticalBorder(borderColor)
                             RTableHeaderCell("Dues", resolvedDuesW, tableHeaderStyle, TextAlign.End)
                         }
-                        HorizontalDivider(thickness = 1.dp, color = borderColor)
+                        HorizontalDivider(modifier = Modifier.width(totalTableW), thickness = 1.dp, color = borderColor)
 
-                        items.forEachIndexed { idx, item ->
-                            val rowBg = if (idx % 2 == 0) {
-                                MaterialTheme.colorScheme.surface
-                            } else {
-                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                            }
-                            val subInfo = listOfNotNull(
-                                item.designation.takeIf { it.isNotBlank() },
-                                item.summary.area.takeIf { it.isNotBlank() },
-                                item.summary.depot.takeIf { it.isNotBlank() }
-                            ).joinToString(" • ")
-
-                            Row(
+                        if (items.size > 15) {
+                            LazyColumn(
                                 modifier = Modifier
-                                    .height(IntrinsicSize.Min)
-                                    .background(rowBg)
-                                    .clickable { inspectingMember = item }
-                                    .testTag("mpo_report_row_${item.summary.memberId}"),
-                                verticalAlignment = Alignment.CenterVertically
+                                    .width(totalTableW)
+                                    .height(420.dp)
                             ) {
-                                RTableCell(
-                                    text = BanglaFormatters.toBanglaDigits((idx + 1).toString().padStart(2, '0')),
-                                    width = slW,
-                                    style = tableBodyStyle.copy(fontWeight = FontWeight.Bold),
-                                    color = MaterialTheme.colorScheme.primary,
-                                    textAlign = TextAlign.Center
-                                )
-                                RVerticalBorder(borderColor)
-                                RTableCell(
-                                    text = item.summary.code.ifBlank { "-" },
-                                    width = codeW,
-                                    style = tableBodyStyle,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    textAlign = TextAlign.Center
-                                )
-                                RVerticalBorder(borderColor)
-                                Box(
-                                    modifier = Modifier
-                                        .width(resolvedNameW)
-                                        .fillMaxHeight()
-                                        .padding(horizontal = 6.dp, vertical = 5.dp),
-                                    contentAlignment = Alignment.CenterStart
-                                ) {
-                                    Column {
-                                        Text(
-                                            text = item.summary.name,
-                                            style = tableBodyStyle.copy(fontWeight = FontWeight.SemiBold),
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        if (subInfo.isNotBlank()) {
-                                            Text(
-                                                text = subInfo,
-                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                    }
+                                itemsIndexed(
+                                    items = items,
+                                    key = { _, item -> item.summary.memberId }
+                                ) { idx, item ->
+                                    renderMpoRow(idx, item)
                                 }
-                                RVerticalBorder(borderColor)
-                                RTableCell(
-                                    text = BanglaFormatters.formatBdt(item.summary.totalSales),
-                                    width = resolvedSalesW,
-                                    style = tableBodyStyle.copy(fontWeight = FontWeight.Medium),
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    textAlign = TextAlign.End
-                                )
-                                RVerticalBorder(borderColor)
-                                RTableCell(
-                                    text = BanglaFormatters.formatBdt(item.summary.approvedJoma),
-                                    width = resolvedJomaW,
-                                    style = tableBodyStyle.copy(fontWeight = FontWeight.Bold),
-                                    color = IncomeEmerald,
-                                    textAlign = TextAlign.End
-                                )
-                                RVerticalBorder(borderColor)
-                                RTableCell(
-                                    text = BanglaFormatters.formatBdt(item.summary.dues),
-                                    width = resolvedDuesW,
-                                    style = tableBodyStyle.copy(fontWeight = FontWeight.Bold),
-                                    color = if (item.summary.dues > 0.0) ExpenseCrimson else IncomeEmerald,
-                                    textAlign = TextAlign.End
-                                )
                             }
-                            HorizontalDivider(thickness = 1.dp, color = borderColor)
+                        } else {
+                            items.forEachIndexed { idx, item ->
+                                renderMpoRow(idx, item)
+                            }
                         }
 
                         // Total Footer Row
                         Row(
                             modifier = Modifier
-                                .height(IntrinsicSize.Min)
-                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                                .width(totalTableW)
+                                .height(headerRowH)
+                                .background(Color.White.copy(alpha = 0.10f))
                                 .testTag("mpo_report_total_row"),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -569,7 +605,16 @@ fun GroupedWiseReportSection(
 
     fun measureCol(header: String, values: List<String>, minW: Dp, maxW: Dp): Dp {
         val headerPx = textMeasurer.measure(header, style = tableHeaderStyle).size.width
-        val maxValPx = values.maxOfOrNull { textMeasurer.measure(it.ifBlank { "-" }, style = tableBodyStyle).size.width } ?: 0
+        val sampled = values.asSequence()
+            .map { it.ifBlank { "-" } }
+            .distinct()
+            .sortedByDescending { it.length }
+            .take(15)
+        var maxValPx = 0
+        for (value in sampled) {
+            val w = textMeasurer.measure(value, style = tableBodyStyle).size.width
+            if (w > maxValPx) maxValPx = w
+        }
         return (with(density) { maxOf(headerPx, maxValPx).toDp() } + 14.dp).coerceIn(minW, maxW)
     }
 
@@ -620,6 +665,92 @@ fun GroupedWiseReportSection(
                 val resolvedSalesW = salesW + (extra * 0.20f)
                 val resolvedJomaW = jomaW + (extra * 0.20f)
                 val resolvedDuesW = duesW + (extra * 0.20f)
+                val totalTableW = slW + resolvedTitleW + cntW + resolvedSalesW + resolvedJomaW + resolvedDuesW + 5.dp
+                val headerRowH = 38.dp
+                val dataRowH = 44.dp
+
+                val renderGroupRow: @Composable (Int, GroupedReportRow) -> Unit = { idx, group ->
+                    val rowBg = if (idx % 2 == 0) {
+                        Color.White.copy(alpha = 0.04f)
+                    } else {
+                        Color.White.copy(alpha = 0.08f)
+                    }
+                    Row(
+                        modifier = Modifier
+                            .width(totalTableW)
+                            .height(dataRowH)
+                            .background(rowBg)
+                            .clickable { inspectingGroup = group }
+                            .testTag("grouped_report_table_row_${group.key}"),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RTableCell(
+                            text = BanglaFormatters.toBanglaDigits((idx + 1).toString().padStart(2, '0')),
+                            width = slW,
+                            style = tableBodyStyle.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.primary,
+                            textAlign = TextAlign.Center
+                        )
+                        RVerticalBorder(borderColor)
+                        Box(
+                            modifier = Modifier
+                                .width(resolvedTitleW)
+                                .fillMaxHeight()
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            Column {
+                                Text(
+                                    text = group.title,
+                                    style = tableBodyStyle.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = group.leaderLabel,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        RVerticalBorder(borderColor)
+                        RTableCell(
+                            text = BanglaFormatters.toBanglaDigits(group.memberCount.toString()),
+                            width = cntW,
+                            style = tableBodyStyle.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                        RVerticalBorder(borderColor)
+                        RTableCell(
+                            text = BanglaFormatters.formatBdt(group.totalTpPlusVat),
+                            width = resolvedSalesW,
+                            style = tableBodyStyle.copy(fontWeight = FontWeight.Medium),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            textAlign = TextAlign.End
+                        )
+                        RVerticalBorder(borderColor)
+                        RTableCell(
+                            text = BanglaFormatters.formatBdt(group.approvedJoma),
+                            width = resolvedJomaW,
+                            style = tableBodyStyle.copy(fontWeight = FontWeight.Bold),
+                            color = IncomeEmerald,
+                            textAlign = TextAlign.End
+                        )
+                        RVerticalBorder(borderColor)
+                        RTableCell(
+                            text = BanglaFormatters.formatBdt(group.dues),
+                            width = resolvedDuesW,
+                            style = tableBodyStyle.copy(fontWeight = FontWeight.Bold),
+                            color = if (group.dues > 0.0) ExpenseCrimson else IncomeEmerald,
+                            textAlign = TextAlign.End
+                        )
+                    }
+                    HorizontalDivider(modifier = Modifier.width(totalTableW), thickness = 1.dp, color = borderColor)
+                }
 
                 Box(
                     modifier = Modifier
@@ -629,8 +760,9 @@ fun GroupedWiseReportSection(
                     Column(modifier = Modifier.border(1.dp, borderColor)) {
                         Row(
                             modifier = Modifier
-                                .height(IntrinsicSize.Min)
-                                .background(MaterialTheme.colorScheme.primaryContainer),
+                                .width(totalTableW)
+                                .height(headerRowH)
+                                .background(NeonCyan.copy(alpha = 0.14f)),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             RTableHeaderCell("SL", slW, tableHeaderStyle, TextAlign.Center)
@@ -645,95 +777,33 @@ fun GroupedWiseReportSection(
                             RVerticalBorder(borderColor)
                             RTableHeaderCell("Dues", resolvedDuesW, tableHeaderStyle, TextAlign.End)
                         }
-                        HorizontalDivider(thickness = 1.dp, color = borderColor)
+                        HorizontalDivider(modifier = Modifier.width(totalTableW), thickness = 1.dp, color = borderColor)
 
-                        groups.forEachIndexed { idx, group ->
-                            val rowBg = if (idx % 2 == 0) {
-                                MaterialTheme.colorScheme.surface
-                            } else {
-                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                            }
-                            Row(
+                        if (groups.size > 15) {
+                            LazyColumn(
                                 modifier = Modifier
-                                    .height(IntrinsicSize.Min)
-                                    .background(rowBg)
-                                    .clickable { inspectingGroup = group }
-                                    .testTag("grouped_report_table_row_${group.key}"),
-                                verticalAlignment = Alignment.CenterVertically
+                                    .width(totalTableW)
+                                    .height(420.dp)
                             ) {
-                                RTableCell(
-                                    text = BanglaFormatters.toBanglaDigits((idx + 1).toString().padStart(2, '0')),
-                                    width = slW,
-                                    style = tableBodyStyle.copy(fontWeight = FontWeight.Bold),
-                                    color = MaterialTheme.colorScheme.primary,
-                                    textAlign = TextAlign.Center
-                                )
-                                RVerticalBorder(borderColor)
-                                Box(
-                                    modifier = Modifier
-                                        .width(resolvedTitleW)
-                                        .fillMaxHeight()
-                                        .padding(horizontal = 6.dp, vertical = 5.dp),
-                                    contentAlignment = Alignment.CenterStart
-                                ) {
-                                    Column {
-                                        Text(
-                                            text = group.title,
-                                            style = tableBodyStyle.copy(fontWeight = FontWeight.SemiBold),
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = group.leaderLabel,
-                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
+                                itemsIndexed(
+                                    items = groups,
+                                    key = { _, g -> g.key }
+                                ) { idx, group ->
+                                    renderGroupRow(idx, group)
                                 }
-                                RVerticalBorder(borderColor)
-                                RTableCell(
-                                    text = BanglaFormatters.toBanglaDigits(group.memberCount.toString()),
-                                    width = cntW,
-                                    style = tableBodyStyle.copy(fontWeight = FontWeight.SemiBold),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    textAlign = TextAlign.Center
-                                )
-                                RVerticalBorder(borderColor)
-                                RTableCell(
-                                    text = BanglaFormatters.formatBdt(group.totalTpPlusVat),
-                                    width = resolvedSalesW,
-                                    style = tableBodyStyle.copy(fontWeight = FontWeight.Medium),
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    textAlign = TextAlign.End
-                                )
-                                RVerticalBorder(borderColor)
-                                RTableCell(
-                                    text = BanglaFormatters.formatBdt(group.approvedJoma),
-                                    width = resolvedJomaW,
-                                    style = tableBodyStyle.copy(fontWeight = FontWeight.Bold),
-                                    color = IncomeEmerald,
-                                    textAlign = TextAlign.End
-                                )
-                                RVerticalBorder(borderColor)
-                                RTableCell(
-                                    text = BanglaFormatters.formatBdt(group.dues),
-                                    width = resolvedDuesW,
-                                    style = tableBodyStyle.copy(fontWeight = FontWeight.Bold),
-                                    color = if (group.dues > 0.0) ExpenseCrimson else IncomeEmerald,
-                                    textAlign = TextAlign.End
-                                )
                             }
-                            HorizontalDivider(thickness = 1.dp, color = borderColor)
+                        } else {
+                            groups.forEachIndexed { idx, group ->
+                                renderGroupRow(idx, group)
+                            }
                         }
 
                         // Total Footer Row
                         Row(
                             modifier = Modifier
-                                .height(IntrinsicSize.Min)
-                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                                .width(totalTableW)
+                                .height(headerRowH)
+                                .background(Color.White.copy(alpha = 0.10f))
                                 .testTag("grouped_report_total_row_${category.name.lowercase()}"),
                             verticalAlignment = Alignment.CenterVertically
                         ) {

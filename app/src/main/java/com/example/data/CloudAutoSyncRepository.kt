@@ -37,6 +37,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -54,6 +57,7 @@ import org.json.JSONObject
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 data class CloudSyncUiState(
     val autoSyncEnabled: Boolean = true,
@@ -92,6 +96,7 @@ class CloudAutoSyncRepository(
     private val localWriteLock = Any()
     private val knownDocIds = ConcurrentHashMap.newKeySet<String>()
     private val isFlushingPending = AtomicBoolean(false)
+    private val initialObserversPending = AtomicInteger(0)
 
     private var syncScope: CoroutineScope? = null
     private var activeSyncJob: Job? = null
@@ -167,6 +172,9 @@ class CloudAutoSyncRepository(
         activeUid = uid
         retryAttemptCount = 0
         knownDocIds.clear()
+        if (credentialStore.needsCloudCredentialPush()) {
+            syncPrefs.markPendingUpsert(COL_APP_CONFIG, DOC_ADMIN_AUTH)
+        }
 
         val job = SupervisorJob()
         val scope = CoroutineScope(Dispatchers.IO + job)
@@ -174,19 +182,31 @@ class CloudAutoSyncRepository(
         registerNetworkCallback(uid)
 
         activeSyncJob = scope.launch {
+            initialObserversPending.set(4)
             _syncState.update { it.copy(isSyncing = true, errorMessage = null, lastErrorCode = null) }
             try {
                 seedLocalToCloudIfNeeded(uid)
-                if (auth.currentUser?.uid != uid || !syncPrefs.isAutoSyncEnabled()) return@launch
+                if (auth.currentUser?.uid != uid || !syncPrefs.isAutoSyncEnabled()) {
+                    initialObserversPending.set(0)
+                    _syncState.update { it.copy(isSyncing = false) }
+                    return@launch
+                }
 
                 launch { observeTransactions(uid) }
                 launch { observeMembers(uid) }
                 launch { observeTakaJoma(uid) }
                 launch { observeMonthlySales(uid) }
                 launch { observeAppConfig(uid) }
+                launch {
+                    delay(3_500L)
+                    if (initialObserversPending.getAndSet(0) > 0) {
+                        _syncState.update { it.copy(isSyncing = false) }
+                    }
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
+                initialObserversPending.set(0)
                 val classified = classifyFirestoreError(t)
                 Log.w("CloudAutoSync", "Auto-sync initialization error [${classified.codeLabel}]: ${t.message}")
                 _syncState.update {
@@ -211,6 +231,7 @@ class CloudAutoSyncRepository(
         activeSyncJob = null
         syncScope = null
         activeUid = null
+        initialObserversPending.set(0)
         _syncState.update { it.copy(isSyncing = false) }
     }
 
@@ -298,11 +319,20 @@ class CloudAutoSyncRepository(
             _syncState.update { it.copy(isSyncing = true, errorMessage = null, lastErrorCode = null) }
             val userDoc = db.collection("users").document(uid)
 
-            val txSnap = userDoc.collection(COL_TRANSACTIONS).get(Source.SERVER).awaitGmsTask()
-            val memberSnap = userDoc.collection(COL_MEMBERS).get(Source.SERVER).awaitGmsTask()
-            val takaSnap = userDoc.collection(COL_TAKA_JOMA).get(Source.SERVER).awaitGmsTask()
-            val salesSnap = userDoc.collection(COL_MONTHLY_SALES).get(Source.SERVER).awaitGmsTask()
-            val configSnap = userDoc.collection(COL_APP_CONFIG).get(Source.SERVER).awaitGmsTask()
+            val (txSnap, memberSnap, takaSnap, salesSnap, configSnap) = coroutineScope {
+                val txDeferred = async { userDoc.collection(COL_TRANSACTIONS).get(Source.SERVER).awaitGmsTask() }
+                val memberDeferred = async { userDoc.collection(COL_MEMBERS).get(Source.SERVER).awaitGmsTask() }
+                val takaDeferred = async { userDoc.collection(COL_TAKA_JOMA).get(Source.SERVER).awaitGmsTask() }
+                val salesDeferred = async { userDoc.collection(COL_MONTHLY_SALES).get(Source.SERVER).awaitGmsTask() }
+                val configDeferred = async { userDoc.collection(COL_APP_CONFIG).get(Source.SERVER).awaitGmsTask() }
+                Tuple5(
+                    txDeferred.await(),
+                    memberDeferred.await(),
+                    takaDeferred.await(),
+                    salesDeferred.await(),
+                    configDeferred.await()
+                )
+            }
 
             var txCount = 0
             var memberCount = 0
@@ -475,7 +505,6 @@ class CloudAutoSyncRepository(
         } else {
             _syncState.update {
                 it.copy(
-                    isSyncing = false,
                     pendingMutationsCount = syncPrefs.getPendingMutationCount()
                 )
             }
@@ -492,78 +521,125 @@ class CloudAutoSyncRepository(
         }
     }
 
+    private suspend fun <T> runChunkedParallel(
+        items: List<T>,
+        chunkSize: Int = 12,
+        action: suspend (T) -> Unit
+    ) {
+        if (items.isEmpty()) return
+        items.chunked(chunkSize).forEach { chunk ->
+            coroutineScope {
+                chunk.map { item -> async { action(item) } }.awaitAll()
+            }
+        }
+    }
+
+    private suspend fun fetchCollectionWithOfflineFallback(
+        collection: com.google.firebase.firestore.CollectionReference
+    ): com.google.firebase.firestore.QuerySnapshot {
+        return try {
+            collection.get(Source.SERVER).awaitGmsTask()
+        } catch (e: Exception) {
+            val classified = classifyFirestoreError(e)
+            if (classified.isRetryableOffline) {
+                runCatching { collection.get().awaitGmsTask() }.getOrElse {
+                    handleFirestoreError(e, OperationType.LIST, collection.path)
+                    throw e
+                }
+            } else {
+                handleFirestoreError(e, OperationType.LIST, collection.path)
+                throw e
+            }
+        }
+    }
+
     private suspend fun flushPendingMutations(uid: String) {
         if (auth.currentUser?.uid != uid) return
         if (!isFlushingPending.compareAndSet(false, true)) return
         var lastRetryableError: ClassifiedFirestoreError? = null
+        val errorLock = Any()
         try {
             fun track(res: Result<Unit>) {
                 res.onFailure { err ->
                     val classified = classifyFirestoreError(err)
                     if (classified.isRetryableOffline) {
-                        lastRetryableError = classified
+                        synchronized(errorLock) {
+                            lastRetryableError = classified
+                        }
                     }
                 }
             }
 
             // Transactions
-            syncPrefs.getPendingDeletes(COL_TRANSACTIONS).forEach { id ->
+            runChunkedParallel(syncPrefs.getPendingDeletes(COL_TRANSACTIONS).toList()) { id ->
                 track(deleteTransaction(id))
             }
-            val localTxById = localTxStore.loadAll().associateBy { sanitizeId(it.id) }
-            syncPrefs.getPendingUpserts(COL_TRANSACTIONS).forEach { id ->
-                val tx = localTxById[id]
-                if (tx != null) {
-                    track(upsertTransaction(tx))
-                } else {
-                    syncPrefs.clearPendingUpsert(COL_TRANSACTIONS, id)
+            val pendingTxUpserts = syncPrefs.getPendingUpserts(COL_TRANSACTIONS)
+            if (pendingTxUpserts.isNotEmpty()) {
+                val localTxById = localTxStore.loadAll().associateBy { sanitizeId(it.id) }
+                runChunkedParallel(pendingTxUpserts.toList()) { id ->
+                    val tx = localTxById[id]
+                    if (tx != null) {
+                        track(upsertTransaction(tx))
+                    } else {
+                        syncPrefs.clearPendingUpsert(COL_TRANSACTIONS, id)
+                    }
                 }
             }
 
             // Members
-            syncPrefs.getPendingDeletes(COL_MEMBERS).forEach { id ->
+            runChunkedParallel(syncPrefs.getPendingDeletes(COL_MEMBERS).toList()) { id ->
                 track(deleteMember(id))
             }
-            val localMembersById = memberStore.loadAll().associateBy { sanitizeId(it.id) }
-            syncPrefs.getPendingUpserts(COL_MEMBERS).forEach { id ->
-                val member = localMembersById[id]
-                if (member != null) {
-                    track(upsertMember(member))
-                } else {
-                    syncPrefs.clearPendingUpsert(COL_MEMBERS, id)
+            val pendingMemberUpserts = syncPrefs.getPendingUpserts(COL_MEMBERS)
+            if (pendingMemberUpserts.isNotEmpty()) {
+                val localMembersById = memberStore.loadAll().associateBy { sanitizeId(it.id) }
+                runChunkedParallel(pendingMemberUpserts.toList()) { id ->
+                    val member = localMembersById[id]
+                    if (member != null) {
+                        track(upsertMember(member))
+                    } else {
+                        syncPrefs.clearPendingUpsert(COL_MEMBERS, id)
+                    }
                 }
             }
 
             // Taka Joma
-            syncPrefs.getPendingDeletes(COL_TAKA_JOMA).forEach { id ->
+            runChunkedParallel(syncPrefs.getPendingDeletes(COL_TAKA_JOMA).toList()) { id ->
                 track(deleteTakaJoma(id))
             }
-            val localTakaById = takaJomaStore.loadAll().associateBy { sanitizeId(it.id) }
-            syncPrefs.getPendingUpserts(COL_TAKA_JOMA).forEach { id ->
-                val entry = localTakaById[id]
-                if (entry != null) {
-                    track(upsertTakaJoma(entry))
-                } else {
-                    syncPrefs.clearPendingUpsert(COL_TAKA_JOMA, id)
+            val pendingTakaUpserts = syncPrefs.getPendingUpserts(COL_TAKA_JOMA)
+            if (pendingTakaUpserts.isNotEmpty()) {
+                val localTakaById = takaJomaStore.loadAll().associateBy { sanitizeId(it.id) }
+                runChunkedParallel(pendingTakaUpserts.toList()) { id ->
+                    val entry = localTakaById[id]
+                    if (entry != null) {
+                        track(upsertTakaJoma(entry))
+                    } else {
+                        syncPrefs.clearPendingUpsert(COL_TAKA_JOMA, id)
+                    }
                 }
             }
 
             // Monthly Sales
-            syncPrefs.getPendingDeletes(COL_MONTHLY_SALES).forEach { id ->
+            runChunkedParallel(syncPrefs.getPendingDeletes(COL_MONTHLY_SALES).toList()) { id ->
                 track(deleteMonthlySales(id))
             }
-            val localSalesById = monthlySalesStore.loadAll().associateBy { sanitizeId(it.id) }
-            syncPrefs.getPendingUpserts(COL_MONTHLY_SALES).forEach { id ->
-                val record = localSalesById[id]
-                if (record != null) {
-                    track(upsertMonthlySales(record))
-                } else {
-                    syncPrefs.clearPendingUpsert(COL_MONTHLY_SALES, id)
+            val pendingSalesUpserts = syncPrefs.getPendingUpserts(COL_MONTHLY_SALES)
+            if (pendingSalesUpserts.isNotEmpty()) {
+                val localSalesById = monthlySalesStore.loadAll().associateBy { sanitizeId(it.id) }
+                runChunkedParallel(pendingSalesUpserts.toList()) { id ->
+                    val record = localSalesById[id]
+                    if (record != null) {
+                        track(upsertMonthlySales(record))
+                    } else {
+                        syncPrefs.clearPendingUpsert(COL_MONTHLY_SALES, id)
+                    }
                 }
             }
 
             // App Config
-            syncPrefs.getPendingUpserts(COL_APP_CONFIG).forEach { docId ->
+            runChunkedParallel(syncPrefs.getPendingUpserts(COL_APP_CONFIG).toList()) { docId ->
                 when (docId) {
                     DOC_ONLINE_PAYMENT -> track(syncOnlinePaymentConfig(onlinePaymentStore.load()))
                     DOC_MEMBER_APP_LINK -> track(syncMemberAppLink(memberAppLinkStore.getDownloadUrl()))
@@ -595,18 +671,39 @@ class CloudAutoSyncRepository(
 
     private suspend fun pushMissingLocalRecords(uid: String, overwriteExisting: Boolean) {
         val userDoc = db.collection("users").document(uid)
+        val failureLock = Any()
         var firstFailure: Throwable? = null
         fun recordResult(res: Result<Unit>) {
             res.onFailure { err ->
-                if (firstFailure == null) firstFailure = err
+                synchronized(failureLock) {
+                    if (firstFailure == null) firstFailure = err
+                }
             }
         }
 
-        // Apply any queued deletes first so local removals stay deleted
-        syncPrefs.getPendingDeletes(COL_TRANSACTIONS).forEach { recordResult(deleteTransaction(it)) }
-        syncPrefs.getPendingDeletes(COL_MEMBERS).forEach { recordResult(deleteMember(it)) }
-        syncPrefs.getPendingDeletes(COL_TAKA_JOMA).forEach { recordResult(deleteTakaJoma(it)) }
-        syncPrefs.getPendingDeletes(COL_MONTHLY_SALES).forEach { recordResult(deleteMonthlySales(it)) }
+        // Apply any queued deletes first in parallel chunks so local removals stay deleted
+        coroutineScope {
+            launch {
+                runChunkedParallel(syncPrefs.getPendingDeletes(COL_TRANSACTIONS).toList()) {
+                    recordResult(deleteTransaction(it))
+                }
+            }
+            launch {
+                runChunkedParallel(syncPrefs.getPendingDeletes(COL_MEMBERS).toList()) {
+                    recordResult(deleteMember(it))
+                }
+            }
+            launch {
+                runChunkedParallel(syncPrefs.getPendingDeletes(COL_TAKA_JOMA).toList()) {
+                    recordResult(deleteTakaJoma(it))
+                }
+            }
+            launch {
+                runChunkedParallel(syncPrefs.getPendingDeletes(COL_MONTHLY_SALES).toList()) {
+                    recordResult(deleteMonthlySales(it))
+                }
+            }
+        }
 
         val pendingTxUpserts = syncPrefs.getPendingUpserts(COL_TRANSACTIONS)
         val pendingMemberUpserts = syncPrefs.getPendingUpserts(COL_MEMBERS)
@@ -614,159 +711,119 @@ class CloudAutoSyncRepository(
         val pendingSalesUpserts = syncPrefs.getPendingUpserts(COL_MONTHLY_SALES)
         val pendingConfigUpserts = syncPrefs.getPendingUpserts(COL_APP_CONFIG)
 
-        // 1. Transactions
-        val txCollection = userDoc.collection(COL_TRANSACTIONS)
-        val cloudTxSnap = try {
-            txCollection.get(Source.SERVER).awaitGmsTask()
-        } catch (e: Exception) {
-            val classified = classifyFirestoreError(e)
-            if (classified.isRetryableOffline) {
-                runCatching { txCollection.get().awaitGmsTask() }.getOrElse {
-                    handleFirestoreError(e, OperationType.LIST, txCollection.path)
-                    throw e
-                }
-            } else {
-                handleFirestoreError(e, OperationType.LIST, txCollection.path)
-                throw e
-            }
+        // Fetch all 5 cloud snapshots concurrently
+        val (cloudTxSnap, cloudMemberSnap, cloudTakaSnap, cloudSalesSnap, cloudConfigSnap) = coroutineScope {
+            val txDeferred = async { fetchCollectionWithOfflineFallback(userDoc.collection(COL_TRANSACTIONS)) }
+            val memberDeferred = async { fetchCollectionWithOfflineFallback(userDoc.collection(COL_MEMBERS)) }
+            val takaDeferred = async { fetchCollectionWithOfflineFallback(userDoc.collection(COL_TAKA_JOMA)) }
+            val salesDeferred = async { fetchCollectionWithOfflineFallback(userDoc.collection(COL_MONTHLY_SALES)) }
+            val configDeferred = async { fetchCollectionWithOfflineFallback(userDoc.collection(COL_APP_CONFIG)) }
+            Tuple5(
+                txDeferred.await(),
+                memberDeferred.await(),
+                takaDeferred.await(),
+                salesDeferred.await(),
+                configDeferred.await()
+            )
         }
+
+        // 1. Transactions
         val cloudTxIds = cloudTxSnap.documents.mapTo(HashSet()) { it.id }
         cloudTxIds.forEach { knownDocIds.add("$COL_TRANSACTIONS/$it") }
         syncPrefs.addConfirmedServerIds(uid, COL_TRANSACTIONS, cloudTxIds)
-        localTxStore.loadAll().forEach { tx ->
+        val txToPush = localTxStore.loadAll().filter { tx ->
             val docId = sanitizeId(tx.id)
-            if (overwriteExisting || !cloudTxIds.contains(docId) || pendingTxUpserts.contains(docId)) {
-                recordResult(upsertTransaction(tx))
-            }
+            overwriteExisting || !cloudTxIds.contains(docId) || pendingTxUpserts.contains(docId)
         }
+        runChunkedParallel(txToPush) { tx -> recordResult(upsertTransaction(tx)) }
 
         // 2. Members
-        val memberCollection = userDoc.collection(COL_MEMBERS)
-        val cloudMemberSnap = try {
-            memberCollection.get(Source.SERVER).awaitGmsTask()
-        } catch (e: Exception) {
-            val classified = classifyFirestoreError(e)
-            if (classified.isRetryableOffline) {
-                runCatching { memberCollection.get().awaitGmsTask() }.getOrElse {
-                    handleFirestoreError(e, OperationType.LIST, memberCollection.path)
-                    throw e
-                }
-            } else {
-                handleFirestoreError(e, OperationType.LIST, memberCollection.path)
-                throw e
-            }
-        }
         val cloudMemberIds = cloudMemberSnap.documents.mapTo(HashSet()) { it.id }
         cloudMemberIds.forEach { knownDocIds.add("$COL_MEMBERS/$it") }
         syncPrefs.addConfirmedServerIds(uid, COL_MEMBERS, cloudMemberIds)
-        memberStore.loadAll().forEach { member ->
+        val membersToPush = memberStore.loadAll().filter { member ->
             val docId = sanitizeId(member.id)
-            if (overwriteExisting || !cloudMemberIds.contains(docId) || pendingMemberUpserts.contains(docId)) {
-                recordResult(upsertMember(member))
-            }
+            overwriteExisting || !cloudMemberIds.contains(docId) || pendingMemberUpserts.contains(docId)
         }
+        runChunkedParallel(membersToPush) { member -> recordResult(upsertMember(member)) }
 
         // 3. Taka Joma
-        val takaCollection = userDoc.collection(COL_TAKA_JOMA)
-        val cloudTakaSnap = try {
-            takaCollection.get(Source.SERVER).awaitGmsTask()
-        } catch (e: Exception) {
-            val classified = classifyFirestoreError(e)
-            if (classified.isRetryableOffline) {
-                runCatching { takaCollection.get().awaitGmsTask() }.getOrElse {
-                    handleFirestoreError(e, OperationType.LIST, takaCollection.path)
-                    throw e
-                }
-            } else {
-                handleFirestoreError(e, OperationType.LIST, takaCollection.path)
-                throw e
-            }
-        }
         val cloudTakaIds = cloudTakaSnap.documents.mapTo(HashSet()) { it.id }
         cloudTakaIds.forEach { knownDocIds.add("$COL_TAKA_JOMA/$it") }
         syncPrefs.addConfirmedServerIds(uid, COL_TAKA_JOMA, cloudTakaIds)
-        takaJomaStore.loadAll().forEach { entry ->
+        val takaToPush = takaJomaStore.loadAll().filter { entry ->
             val docId = sanitizeId(entry.id)
-            if (overwriteExisting || !cloudTakaIds.contains(docId) || pendingTakaUpserts.contains(docId)) {
-                recordResult(upsertTakaJoma(entry))
-            }
+            overwriteExisting || !cloudTakaIds.contains(docId) || pendingTakaUpserts.contains(docId)
         }
+        runChunkedParallel(takaToPush) { entry -> recordResult(upsertTakaJoma(entry)) }
 
         // 4. Monthly Sales
-        val salesCollection = userDoc.collection(COL_MONTHLY_SALES)
-        val cloudSalesSnap = try {
-            salesCollection.get(Source.SERVER).awaitGmsTask()
-        } catch (e: Exception) {
-            val classified = classifyFirestoreError(e)
-            if (classified.isRetryableOffline) {
-                runCatching { salesCollection.get().awaitGmsTask() }.getOrElse {
-                    handleFirestoreError(e, OperationType.LIST, salesCollection.path)
-                    throw e
-                }
-            } else {
-                handleFirestoreError(e, OperationType.LIST, salesCollection.path)
-                throw e
-            }
-        }
         val cloudSalesIds = cloudSalesSnap.documents.mapTo(HashSet()) { it.id }
         cloudSalesIds.forEach { knownDocIds.add("$COL_MONTHLY_SALES/$it") }
         syncPrefs.addConfirmedServerIds(uid, COL_MONTHLY_SALES, cloudSalesIds)
-        monthlySalesStore.loadAll().forEach { record ->
+        val salesToPush = monthlySalesStore.loadAll().filter { record ->
             val docId = sanitizeId(record.id)
-            if (overwriteExisting || !cloudSalesIds.contains(docId) || pendingSalesUpserts.contains(docId)) {
-                recordResult(upsertMonthlySales(record))
-            }
+            overwriteExisting || !cloudSalesIds.contains(docId) || pendingSalesUpserts.contains(docId)
         }
+        runChunkedParallel(salesToPush) { record -> recordResult(upsertMonthlySales(record)) }
 
         // 5. App Config
-        val configCollection = userDoc.collection(COL_APP_CONFIG)
-        val cloudConfigSnap = try {
-            configCollection.get(Source.SERVER).awaitGmsTask()
-        } catch (e: Exception) {
-            val classified = classifyFirestoreError(e)
-            if (classified.isRetryableOffline) {
-                runCatching { configCollection.get().awaitGmsTask() }.getOrElse {
-                    handleFirestoreError(e, OperationType.LIST, configCollection.path)
-                    throw e
-                }
-            } else {
-                handleFirestoreError(e, OperationType.LIST, configCollection.path)
-                throw e
-            }
-        }
         val cloudConfigIds = cloudConfigSnap.documents.mapTo(HashSet()) { it.id }
         cloudConfigIds.forEach { knownDocIds.add("$COL_APP_CONFIG/$it") }
         syncPrefs.addConfirmedServerIds(uid, COL_APP_CONFIG, cloudConfigIds)
-        if (overwriteExisting || !cloudConfigIds.contains(DOC_ONLINE_PAYMENT) || pendingConfigUpserts.contains(DOC_ONLINE_PAYMENT)) {
-            recordResult(syncOnlinePaymentConfig(onlinePaymentStore.load()))
-        }
-        if (overwriteExisting || !cloudConfigIds.contains(DOC_MEMBER_APP_LINK) || pendingConfigUpserts.contains(DOC_MEMBER_APP_LINK)) {
-            recordResult(syncMemberAppLink(memberAppLinkStore.getDownloadUrl()))
-        }
-        if (overwriteExisting || !cloudConfigIds.contains(DOC_ADMIN_AUTH) || pendingConfigUpserts.contains(DOC_ADMIN_AUTH)) {
-            recordResult(
-                syncAdminCredentials(
-                    loginId = credentialStore.getLoginId(),
-                    passwordHash = credentialStore.getPasswordHash(),
-                    isDefaultPassword = credentialStore.isUsingDefaultPassword()
-                )
-            )
-        }
-        val driveStatus = driveBackupStore.loadStatus()
-        if ((driveStatus.oauthConnected && (overwriteExisting || !cloudConfigIds.contains(DOC_DRIVE_BACKUP))) ||
-            pendingConfigUpserts.contains(DOC_DRIVE_BACKUP)
-        ) {
-            recordResult(syncDriveBackupConfig(driveStatus))
+        coroutineScope {
+            if (overwriteExisting || !cloudConfigIds.contains(DOC_ONLINE_PAYMENT) || pendingConfigUpserts.contains(DOC_ONLINE_PAYMENT)) {
+                launch { recordResult(syncOnlinePaymentConfig(onlinePaymentStore.load())) }
+            }
+            if (overwriteExisting || !cloudConfigIds.contains(DOC_MEMBER_APP_LINK) || pendingConfigUpserts.contains(DOC_MEMBER_APP_LINK)) {
+                launch { recordResult(syncMemberAppLink(memberAppLinkStore.getDownloadUrl())) }
+            }
+            if (overwriteExisting ||
+                !cloudConfigIds.contains(DOC_ADMIN_AUTH) ||
+                pendingConfigUpserts.contains(DOC_ADMIN_AUTH) ||
+                credentialStore.needsCloudCredentialPush()
+            ) {
+                launch {
+                    recordResult(
+                        syncAdminCredentials(
+                            loginId = credentialStore.getLoginId(),
+                            passwordHash = credentialStore.getPasswordHash(),
+                            isDefaultPassword = credentialStore.isUsingDefaultPassword()
+                        )
+                    )
+                }
+            }
+            val driveStatus = driveBackupStore.loadStatus()
+            if ((driveStatus.oauthConnected && (overwriteExisting || !cloudConfigIds.contains(DOC_DRIVE_BACKUP))) ||
+                pendingConfigUpserts.contains(DOC_DRIVE_BACKUP)
+            ) {
+                launch { recordResult(syncDriveBackupConfig(driveStatus)) }
+            }
         }
 
         firstFailure?.let { throw it }
     }
 
+    private fun markInitialObserverComplete() {
+        var current = initialObserversPending.get()
+        while (current > 0) {
+            if (initialObserversPending.compareAndSet(current, current - 1)) {
+                break
+            }
+            current = initialObserversPending.get()
+        }
+    }
+
     private suspend fun observeTransactions(uid: String) {
         val path = "users/$uid/$COL_TRANSACTIONS"
+        var initialEmissionReported = false
         db.collection("users").document(uid).collection(COL_TRANSACTIONS)
             .snapshots()
             .catch { error ->
+                if (!initialEmissionReported) {
+                    initialEmissionReported = true
+                    markInitialObserverComplete()
+                }
                 handleStreamError(error, uid, path)
             }
             .collect { snapshot ->
@@ -777,6 +834,7 @@ class CloudAutoSyncRepository(
                 val confirmedIds = syncPrefs.getConfirmedServerIds(uid, COL_TRANSACTIONS)
                 val remoteIds = LinkedHashSet<String>(snapshot.documents.size)
                 val newlyQueuedIds = LinkedHashSet<String>()
+                var dataChanged = false
                 synchronized(localWriteLock) {
                     localTxStore.updateAtomic { existingLocal ->
                         val pendingDeletes = syncPrefs.getPendingDeletes(COL_TRANSACTIONS)
@@ -788,7 +846,7 @@ class CloudAutoSyncRepository(
                             remoteIds.add(doc.id)
                             if (doc.id in pendingDeletes) null else doc.toHisabTransactionOrNull()
                         }
-                        mergeRemoteAndLocal(
+                        val merged = mergeRemoteAndLocal(
                             remote = remote,
                             local = existingLocal,
                             idSelector = { sanitizeId(it.id) },
@@ -798,7 +856,13 @@ class CloudAutoSyncRepository(
                             isFromCache = isFromCache,
                             onDiscoveredUnsyncedLocalId = { newlyQueuedIds.add(it) }
                         )
+                        dataChanged = merged != existingLocal
+                        merged
                     }
+                }
+                if (!initialEmissionReported) {
+                    initialEmissionReported = true
+                    markInitialObserverComplete()
                 }
                 newlyQueuedIds.forEach { syncPrefs.markPendingUpsert(COL_TRANSACTIONS, it) }
                 if (!isFromCache) {
@@ -808,15 +872,22 @@ class CloudAutoSyncRepository(
                 } else {
                     markCacheSnapshotReceived()
                 }
-                _remoteUpdates.tryEmit(Unit)
+                if (dataChanged) {
+                    _remoteUpdates.tryEmit(Unit)
+                }
             }
     }
 
     private suspend fun observeMembers(uid: String) {
         val path = "users/$uid/$COL_MEMBERS"
+        var initialEmissionReported = false
         db.collection("users").document(uid).collection(COL_MEMBERS)
             .snapshots()
             .catch { error ->
+                if (!initialEmissionReported) {
+                    initialEmissionReported = true
+                    markInitialObserverComplete()
+                }
                 handleStreamError(error, uid, path)
             }
             .collect { snapshot ->
@@ -827,6 +898,7 @@ class CloudAutoSyncRepository(
                 val confirmedIds = syncPrefs.getConfirmedServerIds(uid, COL_MEMBERS)
                 val remoteIds = LinkedHashSet<String>(snapshot.documents.size)
                 val newlyQueuedIds = LinkedHashSet<String>()
+                var dataChanged = false
                 synchronized(localWriteLock) {
                     memberStore.updateAtomic { existingLocal ->
                         val pendingDeletes = syncPrefs.getPendingDeletes(COL_MEMBERS)
@@ -839,7 +911,7 @@ class CloudAutoSyncRepository(
                             remoteIds.add(doc.id)
                             if (doc.id in pendingDeletes) null else doc.toMemberOrNull(existingPhotos[doc.id].orEmpty())
                         }
-                        mergeRemoteAndLocal(
+                        val merged = mergeRemoteAndLocal(
                             remote = remote,
                             local = existingLocal,
                             idSelector = { sanitizeId(it.id) },
@@ -849,7 +921,13 @@ class CloudAutoSyncRepository(
                             isFromCache = isFromCache,
                             onDiscoveredUnsyncedLocalId = { newlyQueuedIds.add(it) }
                         ).sortedBy { it.createdAtMs }
+                        dataChanged = merged != existingLocal
+                        merged
                     }
+                }
+                if (!initialEmissionReported) {
+                    initialEmissionReported = true
+                    markInitialObserverComplete()
                 }
                 newlyQueuedIds.forEach { syncPrefs.markPendingUpsert(COL_MEMBERS, it) }
                 if (!isFromCache) {
@@ -859,15 +937,22 @@ class CloudAutoSyncRepository(
                 } else {
                     markCacheSnapshotReceived()
                 }
-                _remoteUpdates.tryEmit(Unit)
+                if (dataChanged) {
+                    _remoteUpdates.tryEmit(Unit)
+                }
             }
     }
 
     private suspend fun observeTakaJoma(uid: String) {
         val path = "users/$uid/$COL_TAKA_JOMA"
+        var initialEmissionReported = false
         db.collection("users").document(uid).collection(COL_TAKA_JOMA)
             .snapshots()
             .catch { error ->
+                if (!initialEmissionReported) {
+                    initialEmissionReported = true
+                    markInitialObserverComplete()
+                }
                 handleStreamError(error, uid, path)
             }
             .collect { snapshot ->
@@ -878,6 +963,7 @@ class CloudAutoSyncRepository(
                 val confirmedIds = syncPrefs.getConfirmedServerIds(uid, COL_TAKA_JOMA)
                 val remoteIds = LinkedHashSet<String>(snapshot.documents.size)
                 val newlyQueuedIds = LinkedHashSet<String>()
+                var dataChanged = false
                 synchronized(localWriteLock) {
                     takaJomaStore.updateAtomic { existingLocal ->
                         val pendingDeletes = syncPrefs.getPendingDeletes(COL_TAKA_JOMA)
@@ -890,7 +976,7 @@ class CloudAutoSyncRepository(
                             remoteIds.add(doc.id)
                             if (doc.id in pendingDeletes) null else doc.toMemberTakaJomaOrNull(existingPhotos[doc.id].orEmpty())
                         }
-                        mergeRemoteAndLocal(
+                        val merged = mergeRemoteAndLocal(
                             remote = remote,
                             local = existingLocal,
                             idSelector = { sanitizeId(it.id) },
@@ -900,7 +986,13 @@ class CloudAutoSyncRepository(
                             isFromCache = isFromCache,
                             onDiscoveredUnsyncedLocalId = { newlyQueuedIds.add(it) }
                         )
+                        dataChanged = merged != existingLocal
+                        merged
                     }
+                }
+                if (!initialEmissionReported) {
+                    initialEmissionReported = true
+                    markInitialObserverComplete()
                 }
                 newlyQueuedIds.forEach { syncPrefs.markPendingUpsert(COL_TAKA_JOMA, it) }
                 if (!isFromCache) {
@@ -910,15 +1002,22 @@ class CloudAutoSyncRepository(
                 } else {
                     markCacheSnapshotReceived()
                 }
-                _remoteUpdates.tryEmit(Unit)
+                if (dataChanged) {
+                    _remoteUpdates.tryEmit(Unit)
+                }
             }
     }
 
     private suspend fun observeMonthlySales(uid: String) {
         val path = "users/$uid/$COL_MONTHLY_SALES"
+        var initialEmissionReported = false
         db.collection("users").document(uid).collection(COL_MONTHLY_SALES)
             .snapshots()
             .catch { error ->
+                if (!initialEmissionReported) {
+                    initialEmissionReported = true
+                    markInitialObserverComplete()
+                }
                 handleStreamError(error, uid, path)
             }
             .collect { snapshot ->
@@ -929,6 +1028,7 @@ class CloudAutoSyncRepository(
                 val confirmedIds = syncPrefs.getConfirmedServerIds(uid, COL_MONTHLY_SALES)
                 val remoteIds = LinkedHashSet<String>(snapshot.documents.size)
                 val newlyQueuedIds = LinkedHashSet<String>()
+                var dataChanged = false
                 synchronized(localWriteLock) {
                     monthlySalesStore.updateAtomic { existingLocal ->
                         val pendingDeletes = syncPrefs.getPendingDeletes(COL_MONTHLY_SALES)
@@ -940,7 +1040,7 @@ class CloudAutoSyncRepository(
                             remoteIds.add(doc.id)
                             if (doc.id in pendingDeletes) null else doc.toMonthlySalesOrNull()
                         }
-                        mergeRemoteAndLocal(
+                        val merged = mergeRemoteAndLocal(
                             remote = remote,
                             local = existingLocal,
                             idSelector = { sanitizeId(it.id) },
@@ -950,7 +1050,13 @@ class CloudAutoSyncRepository(
                             isFromCache = isFromCache,
                             onDiscoveredUnsyncedLocalId = { newlyQueuedIds.add(it) }
                         )
+                        dataChanged = merged != existingLocal
+                        merged
                     }
+                }
+                if (!initialEmissionReported) {
+                    initialEmissionReported = true
+                    markInitialObserverComplete()
                 }
                 newlyQueuedIds.forEach { syncPrefs.markPendingUpsert(COL_MONTHLY_SALES, it) }
                 if (!isFromCache) {
@@ -960,7 +1066,9 @@ class CloudAutoSyncRepository(
                 } else {
                     markCacheSnapshotReceived()
                 }
-                _remoteUpdates.tryEmit(Unit)
+                if (dataChanged) {
+                    _remoteUpdates.tryEmit(Unit)
+                }
             }
     }
 
@@ -1028,6 +1136,10 @@ class CloudAutoSyncRepository(
             }
 
             DOC_ADMIN_AUTH -> {
+                if (credentialStore.needsCloudCredentialPush()) {
+                    syncPrefs.markPendingUpsert(COL_APP_CONFIG, DOC_ADMIN_AUTH)
+                    return false
+                }
                 val loginId = (data["loginId"] as? String)?.trim().orEmpty()
                 val passwordHash = (data["passwordHash"] as? String)?.trim().orEmpty()
                 val isDefault = data["defaultPassword"] as? Boolean ?: true
@@ -1088,9 +1200,10 @@ class CloudAutoSyncRepository(
 
     private fun markCacheSnapshotReceived() {
         val pendingCount = syncPrefs.getPendingMutationCount()
+        val stillWaitingInitial = initialObserversPending.get() > 0
         _syncState.update {
             it.copy(
-                isSyncing = false,
+                isSyncing = stillWaitingInitial,
                 isFromCache = true,
                 pendingMutationsCount = pendingCount
             )
@@ -1099,10 +1212,11 @@ class CloudAutoSyncRepository(
 
     private fun markSyncedIfClean() {
         val pendingCount = syncPrefs.getPendingMutationCount()
+        val stillWaitingInitial = initialObserversPending.get() > 0
         if (pendingCount > 0) {
             _syncState.update {
                 it.copy(
-                    isSyncing = false,
+                    isSyncing = stillWaitingInitial,
                     isFromCache = false,
                     pendingMutationsCount = pendingCount
                 )
@@ -1115,10 +1229,11 @@ class CloudAutoSyncRepository(
     private fun markSyncedNow() {
         val now = System.currentTimeMillis()
         val pendingCount = syncPrefs.getPendingMutationCount()
+        val stillWaitingInitial = initialObserversPending.get() > 0
         syncPrefs.setLastSyncedAtMs(now)
         _syncState.update {
             it.copy(
-                isSyncing = false,
+                isSyncing = stillWaitingInitial,
                 lastSyncedAtMs = now,
                 pendingMutationsCount = pendingCount,
                 isFromCache = false,
@@ -1348,6 +1463,9 @@ class CloudAutoSyncRepository(
             "createdAt" to FieldValue.serverTimestamp()
         )
         return@withContext upsertDoc(COL_APP_CONFIG, DOC_ADMIN_AUTH, createMap, updateMap)
+            .onSuccess {
+                credentialStore.clearNeedsCloudCredentialPush()
+            }
     }
 
     suspend fun syncDriveBackupConfig(status: GoogleDriveBackupStatus): Result<Unit> = withContext(Dispatchers.IO) {
@@ -1691,5 +1809,12 @@ class CloudAutoSyncRepository(
             }
             return byId.values.toList()
         }
+        private data class Tuple5<A, B, C, D, E>(
+            val first: A,
+            val second: B,
+            val third: C,
+            val fourth: D,
+            val fifth: E
+        )
     }
 }

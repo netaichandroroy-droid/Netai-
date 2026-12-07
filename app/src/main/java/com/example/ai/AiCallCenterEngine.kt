@@ -6,19 +6,26 @@ import com.example.data.AiCallStatus
 import com.example.data.AiCallCenterPrefsStore
 import com.example.model.Member
 import com.example.model.MemberSalesDuesCalculator
-import com.example.model.MemberSalesDuesSummary
 import com.example.model.MemberTakaJoma
 import com.example.model.MonthlySalesRecord
 import com.google.firebase.Firebase
+import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.PublicPreviewAPI
+import com.google.firebase.ai.type.QuotaExceededException
+import com.google.firebase.ai.type.RequestTimeoutException
 import com.google.firebase.ai.type.ResponseModality
+import com.google.firebase.ai.type.ServerException
 import com.google.firebase.ai.type.SpeechConfig
+import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.ai.type.Voice
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
+import com.google.firebase.ai.type.thinkingConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeout
 import kotlin.math.roundToLong
 
@@ -66,9 +73,26 @@ class AiCallCenterEngine {
 
     companion object {
         private const val TAG = "AiCallCenterEngine"
-        private const val SCRIPT_MODEL = "gemini-3.8-flash"
+        private const val SCRIPT_PRIMARY_MODEL = "gemini-4-hydrogen"
+        private const val SCRIPT_FALLBACK_MODEL = "gemini-3.5-flash-lite"
         private const val TTS_MODEL = "gemini-3.1-flash-tts-preview"
-        private const val TIMEOUT_MS = 60_000L
+        private const val PRIMARY_TIMEOUT_MS = 25_000L
+        private const val FALLBACK_TIMEOUT_MS = 35_000L
+        private const val TTS_TIMEOUT_MS = 60_000L
+
+        private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
+        private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
+        private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
+            "unavailable",
+            "overloaded",
+            "high demand",
+            "resource exhausted",
+            "resource_exhausted",
+            "quota",
+            "rate limit",
+            "too many requests",
+            "deadline exceeded"
+        )
 
         fun buildDueQueue(
             members: List<Member>,
@@ -125,9 +149,14 @@ class AiCallCenterEngine {
         }
     }
 
-    private val callScriptModel by lazy {
+    private fun buildScriptModel(modelName: String, level: ThinkingLevel): GenerativeModel =
         Firebase.ai.generativeModel(
-            modelName = SCRIPT_MODEL,
+            modelName = modelName,
+            generationConfig = generationConfig {
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = level
+                }
+            },
             systemInstruction = content {
                 text(
                     "You are a warm, polite AI Call Center representative for Rangpur Depot. " +
@@ -139,6 +168,13 @@ class AiCallCenterEngine {
                 )
             }
         )
+
+    private val primaryScriptModel by lazy {
+        buildScriptModel(modelName = SCRIPT_PRIMARY_MODEL, level = ThinkingLevel.LOW)
+    }
+
+    private val fallbackScriptModel by lazy {
+        buildScriptModel(modelName = SCRIPT_FALLBACK_MODEL, level = ThinkingLevel.MINIMAL)
     }
 
     private val aoedeTtsModel by lazy { buildTtsModel(FemaleAiVoiceOption.AOEDE.voiceId) }
@@ -155,6 +191,40 @@ class AiCallCenterEngine {
             speechConfig = SpeechConfig(voice = Voice(voiceName))
         }
     )
+
+    private fun isTransientAiFailure(e: Exception): Boolean {
+        if (e is RequestTimeoutException || e is QuotaExceededException) {
+            return true
+        }
+        if (e is ServerException) {
+            val message = e.message.orEmpty().lowercase()
+            if ("app check" in message || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)) {
+                return false
+            }
+            return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
+                TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in message }
+        }
+        return false
+    }
+
+    private suspend fun <T> runScriptWithFallback(
+        block: suspend (GenerativeModel) -> T
+    ): T {
+        try {
+            return withTimeout(PRIMARY_TIMEOUT_MS) { block(primaryScriptModel) }
+        } catch (e: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            Log.w(TAG, "Primary call script model timed out after ${PRIMARY_TIMEOUT_MS}ms; falling back", e)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (!isTransientAiFailure(e)) {
+                throw e
+            }
+            Log.w(TAG, "Primary call script model hit transient error; falling back", e)
+        }
+        return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallbackScriptModel) }
+    }
 
     suspend fun generateDueCallAudio(
         item: AiCallQueueItem,
@@ -179,8 +249,8 @@ class AiCallCenterEngine {
                 appendLine("Keep it warm, courteous, and brief (under 45 words) so it sounds natural spoken by a $voiceGender representative named ${voiceOption.agentName} on a phone call.")
             }
 
-            val scriptResponse = withTimeout(TIMEOUT_MS) {
-                callScriptModel.generateContent(prompt)
+            val scriptResponse = runScriptWithFallback { model ->
+                model.generateContent(prompt)
             }
             val script = scriptResponse.text?.trim().orEmpty()
             if (script.isEmpty()) {
@@ -196,7 +266,7 @@ class AiCallCenterEngine {
                 FemaleAiVoiceOption.NIKHIL -> nikhilTtsModel
             }
             val ttsPrompt = "Speak the following phone call reminder in a warm, natural, polite $voiceGender voice:\n\n$script"
-            val ttsResponse = withTimeout(TIMEOUT_MS) {
+            val ttsResponse = withTimeout(TTS_TIMEOUT_MS) {
                 ttsModel.generateContent(ttsPrompt)
             }
             val audioPart = ttsResponse.inlineDataParts.firstOrNull { part ->

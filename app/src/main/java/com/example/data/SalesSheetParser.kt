@@ -4,11 +4,16 @@ import com.example.model.Member
 import com.example.model.MonthlySalesRecord
 import org.w3c.dom.Element
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.util.UUID
 import java.util.zip.ZipInputStream
+import javax.xml.XMLConstants
 import javax.xml.parsers.DocumentBuilderFactory
 
 object SalesSheetParser {
+
+    private const val MAX_ZIP_ENTRY_BYTES = 16 * 1024 * 1024
 
     private val banglaToAsciiDigits = mapOf(
         '\u09E6' to '0',
@@ -76,15 +81,15 @@ object SalesSheetParser {
                     if (!entry.isDirectory) {
                         when {
                             entryName.equals("xl/sharedStrings.xml", ignoreCase = true) -> {
-                                sharedStrings.addAll(parseSharedStringsXml(zis.readBytes()))
+                                sharedStrings.addAll(parseSharedStringsXml(readZipEntryBounded(zis)))
                             }
                             entryName.equals("xl/worksheets/sheet1.xml", ignoreCase = true) -> {
-                                sheetXml = zis.readBytes()
+                                sheetXml = readZipEntryBounded(zis)
                             }
                             sheetXml == null &&
                                 entryName.startsWith("xl/worksheets/sheet", ignoreCase = true) &&
                                 entryName.endsWith(".xml", ignoreCase = true) -> {
-                                sheetXml = zis.readBytes()
+                                sheetXml = readZipEntryBounded(zis)
                             }
                         }
                     }
@@ -340,11 +345,38 @@ object SalesSheetParser {
         return cells
     }
 
+    private fun readZipEntryBounded(input: InputStream): ByteArray {
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        var total = 0
+        while (true) {
+            val read = input.read(buffer)
+            if (read <= 0) break
+            total += read
+            if (total > MAX_ZIP_ENTRY_BYTES) {
+                throw IllegalArgumentException("Excel worksheet XML exceeds safe size limit.")
+            }
+            out.write(buffer, 0, read)
+        }
+        return out.toByteArray()
+    }
+
+    private fun newSecureDocumentBuilderFactory(): DocumentBuilderFactory {
+        return DocumentBuilderFactory.newInstance().apply {
+            isNamespaceAware = false
+            isXIncludeAware = false
+            isExpandEntityReferences = false
+            runCatching { setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true) }
+            runCatching { setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) }
+            runCatching { setFeature("http://xml.org/sax/features/external-general-entities", false) }
+            runCatching { setFeature("http://xml.org/sax/features/external-parameter-entities", false) }
+            runCatching { setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false) }
+        }
+    }
+
     private fun parseSharedStringsXml(bytes: ByteArray): List<String> {
         val strings = mutableListOf<String>()
-        val factory = DocumentBuilderFactory.newInstance().apply {
-            isNamespaceAware = false
-        }
+        val factory = newSecureDocumentBuilderFactory()
         val doc = factory.newDocumentBuilder().parse(ByteArrayInputStream(bytes))
         val siNodes = doc.getElementsByTagName("si")
         for (i in 0 until siNodes.length) {
@@ -365,9 +397,7 @@ object SalesSheetParser {
         sharedStrings: List<String>
     ): List<List<String>> {
         val rows = mutableListOf<List<String>>()
-        val factory = DocumentBuilderFactory.newInstance().apply {
-            isNamespaceAware = false
-        }
+        val factory = newSecureDocumentBuilderFactory()
         val doc = factory.newDocumentBuilder().parse(ByteArrayInputStream(bytes))
         val rowNodes = doc.getElementsByTagName("row")
         for (i in 0 until rowNodes.length) {

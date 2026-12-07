@@ -10,16 +10,23 @@ import com.example.model.MemberSalesDuesSummary
 import com.example.model.MemberTakaJoma
 import com.example.model.MonthlySalesRecord
 import com.google.firebase.Firebase
+import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.PublicPreviewAPI
+import com.google.firebase.ai.type.QuotaExceededException
+import com.google.firebase.ai.type.RequestTimeoutException
 import com.google.firebase.ai.type.ResponseModality
+import com.google.firebase.ai.type.ServerException
 import com.google.firebase.ai.type.SpeechConfig
+import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.ai.type.Voice
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
+import com.google.firebase.ai.type.thinkingConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -113,17 +120,39 @@ class BanglaAiVoiceAssistant {
 
     companion object {
         private const val TAG = "BanglaAiVoiceAssistant"
-        private const val SCRIPT_MODEL = "gemini-3.8-flash"
+        private const val SCRIPT_PRIMARY_MODEL = "gemini-4-hydrogen"
+        private const val SCRIPT_FALLBACK_MODEL = "gemini-3.5-flash-lite"
         private const val TTS_MODEL = "gemini-3.1-flash-tts-preview"
-        private const val TIMEOUT_MS = 60_000L
+        private const val PRIMARY_TIMEOUT_MS = 25_000L
+        private const val FALLBACK_TIMEOUT_MS = 35_000L
+        private const val TTS_TIMEOUT_MS = 60_000L
+
+        private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
+        private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
+        private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
+            "unavailable",
+            "overloaded",
+            "high demand",
+            "resource exhausted",
+            "resource_exhausted",
+            "quota",
+            "rate limit",
+            "too many requests",
+            "deadline exceeded"
+        )
     }
 
-    private val scriptModel by lazy {
+    private fun buildScriptModel(modelName: String, level: ThinkingLevel): GenerativeModel =
         Firebase.ai.generativeModel(
-            modelName = SCRIPT_MODEL,
+            modelName = modelName,
+            generationConfig = generationConfig {
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = level
+                }
+            },
             systemInstruction = content {
                 text(
-                    "You are a warm and polite female voice assistant for the Rafiqul Islam ledger app. " +
+                    "You are a warm and polite voice assistant for the Rafiqul Islam ledger app. " +
                         "Write a concise, natural, and easy-to-read English spoken summary from the provided member " +
                         "TP+VAT sales, approved deposits, and dues figures. " +
                         "Do not use any markdown symbols (*, #, bullet points) or code blocks. " +
@@ -132,6 +161,13 @@ class BanglaAiVoiceAssistant {
                 )
             }
         )
+
+    private val primaryScriptModel by lazy {
+        buildScriptModel(modelName = SCRIPT_PRIMARY_MODEL, level = ThinkingLevel.LOW)
+    }
+
+    private val fallbackScriptModel by lazy {
+        buildScriptModel(modelName = SCRIPT_FALLBACK_MODEL, level = ThinkingLevel.MINIMAL)
     }
 
     private val aoedeTtsModel by lazy { buildTtsModel(FemaleAiVoiceOption.AOEDE.voiceId) }
@@ -148,6 +184,40 @@ class BanglaAiVoiceAssistant {
             speechConfig = SpeechConfig(voice = Voice(voiceName))
         }
     )
+
+    private fun isTransientAiFailure(e: Exception): Boolean {
+        if (e is RequestTimeoutException || e is QuotaExceededException) {
+            return true
+        }
+        if (e is ServerException) {
+            val message = e.message.orEmpty().lowercase()
+            if ("app check" in message || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)) {
+                return false
+            }
+            return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
+                TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in message }
+        }
+        return false
+    }
+
+    private suspend fun <T> runScriptWithFallback(
+        block: suspend (GenerativeModel) -> T
+    ): T {
+        try {
+            return withTimeout(PRIMARY_TIMEOUT_MS) { block(primaryScriptModel) }
+        } catch (e: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            Log.w(TAG, "Primary voice script model timed out after ${PRIMARY_TIMEOUT_MS}ms; falling back", e)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (!isTransientAiFailure(e)) {
+                throw e
+            }
+            Log.w(TAG, "Primary voice script model hit transient error; falling back", e)
+        }
+        return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallbackScriptModel) }
+    }
 
     suspend fun generateVoiceReport(
         members: List<Member>,
@@ -189,8 +259,8 @@ class BanglaAiVoiceAssistant {
         return try {
             onStatus(AiVoiceStatus.ComposingScript)
             val dataPrompt = buildBanglaDataPrompt(scope, targetSummaries)
-            val scriptResponse = withTimeout(TIMEOUT_MS) {
-                scriptModel.generateContent(dataPrompt)
+            val scriptResponse = runScriptWithFallback { model ->
+                model.generateContent(dataPrompt)
             }
             val scriptText = scriptResponse.text?.trim().orEmpty()
             if (scriptText.isEmpty()) {
@@ -209,7 +279,7 @@ class BanglaAiVoiceAssistant {
             val ttsPrompt = "Please read the following English ledger summary aloud in a warm, calm, clear, " +
                 "and natural $voiceGender voice as ${voiceOption.agentName} at a steady pace. Do not add any extra introduction:\n\n$scriptText"
 
-            val ttsResponse = withTimeout(TIMEOUT_MS) {
+            val ttsResponse = withTimeout(TTS_TIMEOUT_MS) {
                 ttsModel.generateContent(ttsPrompt)
             }
             val audioPart = ttsResponse.inlineDataParts.firstOrNull { part ->
@@ -228,7 +298,7 @@ class BanglaAiVoiceAssistant {
         } catch (e: TimeoutCancellationException) {
             Log.e(TAG, "Voice generation timed out", e)
             Result.failure(
-                IllegalStateException("Voice generation took too long (60s). Please try again.", e)
+                IllegalStateException("Voice generation timed out. Please try again.", e)
             )
         } catch (e: CancellationException) {
             throw e

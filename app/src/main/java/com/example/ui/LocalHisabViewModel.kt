@@ -58,8 +58,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -249,8 +253,13 @@ class LocalHisabViewModel(
         )
     )
     val cloudSyncState: StateFlow<CloudSyncUiState> = _cloudSyncState.asStateFlow()
+    private val _isFetchingLocal = MutableStateFlow(false)
+    val isFetchingData: StateFlow<Boolean> = combine(_isFetchingLocal, _cloudSyncState) { localFetching, cloud ->
+        localFetching || (cloud.isConnected && cloud.isSyncing)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
     private var syncStateCollectJob: Job? = null
     private var remoteUpdatesCollectJob: Job? = null
+    private var refreshAsyncJob: Job? = null
 
     private var lastSyncedDataSignature: String = ""
     private var lastAutoBackupTriggeredSignature: String = ""
@@ -293,25 +302,33 @@ class LocalHisabViewModel(
             }
         }
         remoteUpdatesCollectJob = viewModelScope.launch {
-            repo.remoteUpdates.collect {
-                val beforeSig = lastSyncedDataSignature
-                refreshSharedData()
-                val afterSig = computeDomainSignature()
-                if (afterSig != beforeSig) {
-                    lastSyncedDataSignature = afterSig
-                    notifyAdminDataChanged()
-                }
+            repo.remoteUpdates.collectLatest {
+                delay(100)
+                refreshSharedDataAsync(notifyOnSigChange = true)
             }
         }
     }
 
-    private fun computeDomainSignature(): String {
-        val currentTx = localStore.loadAll()
-        val txPart = currentTx.joinToString(",") { "${it.id}:${it.updatedAt?.seconds ?: 0}:${it.amount}:${it.date}" }
-        val memberPart = memberStore.loadAll().joinToString(",") { "${it.id}:${it.isActive}:${it.code}:${it.passwordHash.hashCode()}" }
-        val takaPart = takaJomaStore?.loadAll().orEmpty().joinToString(",") { "${it.id}:${it.approvalStatus}:${it.reviewedAtMs}:${it.amount}" }
-        val salesPart = (monthlySalesStore?.loadAll() ?: _monthlySales.value).joinToString(",") { "${it.id}:${it.tpSales}:${it.tpPlusVat}" }
+    private fun computeDomainSignatureFromLoaded(
+        txs: List<HisabTransaction>,
+        members: List<Member>,
+        takaJomas: List<MemberTakaJoma>,
+        sales: List<MonthlySalesRecord>
+    ): String {
+        val txPart = txs.joinToString(",") { "${it.id}:${it.updatedAt?.seconds ?: 0}:${it.amount}:${it.date}" }
+        val memberPart = members.joinToString(",") { "${it.id}:${it.isActive}:${it.code}:${it.passwordHash.hashCode()}" }
+        val takaPart = takaJomas.joinToString(",") { "${it.id}:${it.approvalStatus}:${it.reviewedAtMs}:${it.amount}" }
+        val salesPart = sales.joinToString(",") { "${it.id}:${it.tpSales}:${it.tpPlusVat}" }
         return "${txPart.hashCode()}|${memberPart.hashCode()}|${takaPart.hashCode()}|${salesPart.hashCode()}"
+    }
+
+    private fun computeDomainSignature(): String {
+        return computeDomainSignatureFromLoaded(
+            txs = localStore.loadAll(),
+            members = memberStore.loadAll(),
+            takaJomas = takaJomaStore?.loadAll().orEmpty(),
+            sales = monthlySalesStore?.loadAll() ?: _monthlySales.value
+        )
     }
 
     fun isLocalDataEmpty(): Boolean {
@@ -582,8 +599,106 @@ class LocalHisabViewModel(
         refreshAiCallCenterQueue()
     }
 
+    fun refreshSharedDataAsync(notifyOnSigChange: Boolean = false) {
+        refreshAsyncJob?.cancel()
+        refreshAsyncJob = viewModelScope.launch {
+            _isFetchingLocal.value = true
+            try {
+                val beforeSig = lastSyncedDataSignature
+                val loadedAllTx = withContext(Dispatchers.IO) { localStore.loadAll() }
+                val filteredTx = withContext(Dispatchers.Default) { filterForOwner(loadedAllTx) }
+                val loadedTaka = withContext(Dispatchers.IO) { loadScopedTakaJoma() }
+                val loadedSales = withContext(Dispatchers.IO) { monthlySalesStore?.loadAll().orEmpty() }
+                val loadedPayment = withContext(Dispatchers.IO) { onlinePaymentStore.load() }
+                val loadedMembers = if (isAdminSession) {
+                    withContext(Dispatchers.IO) { memberStore.loadAll() }
+                } else {
+                    emptyList()
+                }
+                val loadedDriveStatus = if (isAdminSession) {
+                    withContext(Dispatchers.IO) { driveBackupStore?.loadStatus() }
+                } else {
+                    null
+                }
+                val loadedAllTakaForSig = if (notifyOnSigChange || isAdminSession) {
+                    withContext(Dispatchers.IO) { takaJomaStore?.loadAll().orEmpty() }
+                } else {
+                    loadedTaka
+                }
+                val loadedAllMembersForSig = if (isAdminSession) {
+                    loadedMembers
+                } else if (notifyOnSigChange) {
+                    withContext(Dispatchers.IO) { memberStore.loadAll() }
+                } else {
+                    emptyList()
+                }
+                val afterSig = if (notifyOnSigChange) {
+                    withContext(Dispatchers.Default) {
+                        computeDomainSignatureFromLoaded(
+                            txs = loadedAllTx,
+                            members = loadedAllMembersForSig,
+                            takaJomas = loadedAllTakaForSig,
+                            sales = loadedSales
+                        )
+                    }
+                } else {
+                    beforeSig
+                }
+
+                val aiSnapshot = if (isAdminSession) {
+                    val cfg = withContext(Dispatchers.IO) { aiCallCenterPrefs?.loadConfig() ?: AiCallScheduleConfig() }
+                    val recs = withContext(Dispatchers.IO) { aiCallCenterPrefs?.loadCallRecordsForCurrentCycle().orEmpty() }
+                    val queue = withContext(Dispatchers.Default) {
+                        AiCallCenterEngine.buildDueQueue(
+                            members = loadedMembers,
+                            monthlySales = loadedSales,
+                            submissions = loadedTaka,
+                            savedRecords = recs
+                        )
+                    }
+                    cfg to queue
+                } else {
+                    null
+                }
+
+                allTransactions = loadedAllTx
+                _transactions.value = filteredTx
+                _takaJomaList.value = loadedTaka
+                _monthlySales.value = loadedSales
+                _onlinePaymentConfig.value = loadedPayment
+                if (isAdminSession) {
+                    _members.value = loadedMembers
+                    loadedDriveStatus?.let { persisted ->
+                        _driveState.update { current ->
+                            current.copy(
+                                isConnected = persisted.isConnected,
+                                connectedEmail = persisted.connectedEmail,
+                                driveFileId = persisted.driveFileId,
+                                lastBackupAtMs = persisted.lastBackupAtMs,
+                                lastBackupSummary = persisted.lastBackupSummary,
+                                autoBackupEnabled = persisted.autoBackupEnabled,
+                                oauthConnected = persisted.oauthConnected,
+                                safDocumentUri = persisted.safDocumentUri,
+                                safDisplayName = persisted.safDisplayName
+                            )
+                        }
+                    }
+                    aiSnapshot?.let { (cfg, queue) ->
+                        applyAiCallCenterSnapshot(cfg, queue)
+                    }
+                    maybeQueuePendingAutoBackup()
+                }
+                if (notifyOnSigChange && afterSig != beforeSig) {
+                    lastSyncedDataSignature = afterSig
+                    notifyAdminDataChanged()
+                }
+            } finally {
+                _isFetchingLocal.value = false
+            }
+        }
+    }
+
     fun selectTab(tab: HisabTab) {
-        refreshSharedData()
         _controls.update {
             it.copy(
                 selectedTab = tab,
@@ -591,10 +706,10 @@ class LocalHisabViewModel(
                 isReportDetailOpen = if (tab == HisabTab.REPORTS) false else it.isReportDetailOpen
             )
         }
+        refreshSharedDataAsync()
     }
 
     fun openReportCategory(category: ReportCategory) {
-        refreshSharedData()
         _controls.update {
             it.copy(
                 selectedTab = HisabTab.REPORTS,
@@ -603,6 +718,7 @@ class LocalHisabViewModel(
                 isReportDetailOpen = true
             )
         }
+        refreshSharedDataAsync()
     }
 
     fun closeReportDetail() {
@@ -2942,6 +3058,13 @@ class LocalHisabViewModel(
             submissions = _takaJomaList.value,
             savedRecords = savedRecords
         )
+        applyAiCallCenterSnapshot(config, queue)
+    }
+
+    private fun applyAiCallCenterSnapshot(
+        config: AiCallScheduleConfig,
+        queue: List<AiCallQueueItem>
+    ) {
         _aiCallCenterState.update { current ->
             current.copy(
                 autoCallMondayEnabled = config.autoCallMondayEnabled,

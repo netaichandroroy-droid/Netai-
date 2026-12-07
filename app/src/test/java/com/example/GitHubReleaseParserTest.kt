@@ -147,4 +147,12 @@ class GitHubReleaseParserTest {
         assertEquals("1.0.21", selected?.versionName)
         assertEquals("https://example.com/b21.apk", selected?.apkDownloadUrl)
     }
+
+    @Test
+    fun `ignores legacy pre-keystore builds at or below 27 and accepts newer shared-keystore builds`() {
+        assertFalse(GitHubReleaseParser.isCompatibleNewerRelease(2, "1.1", 27, "1.0.27"))
+        assertFalse(GitHubReleaseParser.isCompatibleNewerRelease(30, "1.0.30", 27, "1.0.27"))
+        assertFalse(GitHubReleaseParser.isCompatibleNewerRelease(30, "1.0.30", 30, "1.0.30"))
+        assertTrue(GitHubReleaseParser.isCompatibleNewerRelease(30, "1.0.30", 31, "1.0.31"))
+    }
 }

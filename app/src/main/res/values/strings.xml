@@ -7,7 +7,6 @@
     <string name="month_expense">Monthly Expense</string>
     <string name="income_vs_expense">Income vs Expense</string>
     <string name="download_picture">Download Report Image (PNG)</string>
-    <string name="accounts_summary">Accounts Summary</string>
     <string name="settings_title">Settings &amp; Backup</string>
     <string name="json_backup">JSON Backup</string>
     <string name="restore_backup">Restore Backup</string>

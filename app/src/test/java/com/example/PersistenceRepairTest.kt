@@ -120,8 +120,8 @@ class PersistenceRepairTest {
     @Test
     fun appLockCredentialStore_andAiCallCenterStore_recoverFromVaultAfterPrefsWipe() {
         val credStore = AppLockCredentialStore(context)
-        assertTrue(credStore.login("rafiqul", "rafiqul"))
-        val changed = credStore.changePassword("rafiqul", "newPass123", "admin_rafiqul")
+        assertTrue(credStore.login("rangpur", "rangpur"))
+        val changed = credStore.changePassword("rangpur", "newPass123", "admin_rafiqul")
         assertTrue(changed.isSuccess)
         credStore.loginAsMember("member_42")
 
@@ -163,6 +163,7 @@ class PersistenceRepairTest {
         assertEquals("admin_rafiqul", recoveredCredStore.getLoginId())
         assertTrue(recoveredCredStore.verifyCredentials("admin_rafiqul", "newPass123"))
         assertFalse(recoveredCredStore.isUsingDefaultPassword())
+        assertFalse(recoveredCredStore.needsCloudCredentialPush())
         assertEquals(AppSession.MemberUser("member_42"), recoveredCredStore.getActiveSession())
 
         val recoveredAiStore = AiCallCenterPrefsStore(context)
@@ -586,5 +587,34 @@ class PersistenceRepairTest {
         val reloadedPrefs = CloudSyncPrefsStore(context)
         assertEquals(1_760_005_000_000L, reloadedPrefs.getLastRestoredAtMs())
         assertEquals("2 ledger, 1 members, 0 deposits, 0 sales", reloadedPrefs.getLastRestoreSummary())
+    }
+
+    @Test
+    fun cloudSyncPrefsStore_googleSessionPersistsAcrossPrefsLossUntilExplicitSignOut() {
+        val syncPrefs = CloudSyncPrefsStore(context)
+        syncPrefs.saveSignedInGoogleAccount(
+            email = "rafiqul@gmail.com",
+            displayName = "Rafiqul Islam",
+            uid = "uid_google_1"
+        )
+        assertTrue(syncPrefs.hasSavedGoogleSession())
+        assertFalse(syncPrefs.isExplicitGoogleSignOut())
+        assertEquals("rafiqul@gmail.com", syncPrefs.getSavedGoogleEmail())
+
+        // Simulate SharedPreferences reset while DurableLocalVault survives
+        context.getSharedPreferences("hisab_cloud_sync_prefs", Context.MODE_PRIVATE)
+            .edit().clear().commit()
+
+        val recovered = CloudSyncPrefsStore(context)
+        assertTrue(recovered.hasSavedGoogleSession())
+        assertFalse(recovered.isExplicitGoogleSignOut())
+        assertEquals("rafiqul@gmail.com", recovered.getSavedGoogleEmail())
+        assertEquals("Rafiqul Islam", recovered.getSavedGoogleName())
+        assertEquals("uid_google_1", recovered.getSavedGoogleUid())
+
+        recovered.markExplicitGoogleSignOut()
+        assertFalse(recovered.hasSavedGoogleSession())
+        assertTrue(recovered.isExplicitGoogleSignOut())
+        assertEquals("", recovered.getSavedGoogleEmail())
     }
 }

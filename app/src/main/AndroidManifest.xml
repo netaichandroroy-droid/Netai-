@@ -7,6 +7,10 @@
     <uses-permission android:name="android.permission.CALL_PHONE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <uses-feature
+        android:name="android.hardware.telephony"
+        android:required="false" />
+
     <application
         android:allowBackup="true"
         android:dataExtractionRules="@xml/data_extraction_rules"
@@ -39,7 +43,8 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data
                     android:scheme="https"
-                    android:host="ais-pre-ki27a5iyxvtqdalsscbv2a-223515846545.asia-east1.run.app" />
+                    android:host="netaichandroroy-droid.github.io"
+                    android:pathPrefix="/Netai-" />
             </intent-filter>
         </activity>
 

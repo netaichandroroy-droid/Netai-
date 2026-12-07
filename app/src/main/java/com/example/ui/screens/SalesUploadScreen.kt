@@ -126,22 +126,27 @@ fun SalesUploadScreen(
     ) { uri: Uri? ->
         if (uri != null) {
             scope.launch {
-                val (fileName, bytes) = withContext(Dispatchers.IO) {
+                val readResult = withContext(Dispatchers.IO) {
                     val name = queryFileName(context, uri)
-                    val content = runCatching {
-                        context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                    }.getOrNull()
-                    name to content
+                    val contentResult = runCatching {
+                        context.contentResolver.openInputStream(uri)?.use { stream ->
+                            readBoundedUploadBytes(stream)
+                        } ?: throw IllegalArgumentException("Could not open selected file.")
+                    }
+                    name to contentResult
                 }
-                if (bytes == null) {
-                    onShowMessage("Could not read file")
+                val (fileName, bytesResult) = readResult
+                val bytes = bytesResult.getOrElse { err ->
+                    onShowMessage(err.localizedMessage ?: "Could not read file")
                     return@launch
                 }
-                val parsed = SalesSheetParser.parseBytes(
-                    bytes = bytes,
-                    yearMonth = selectedMonth,
-                    fileName = fileName
-                )
+                val parsed = withContext(Dispatchers.Default) {
+                    SalesSheetParser.parseBytes(
+                        bytes = bytes,
+                        yearMonth = selectedMonth,
+                        fileName = fileName
+                    )
+                }
                 parsed.onSuccess { records ->
                     onUploadMonthSales(selectedMonth, records, replaceOnUpload) { }
                 }.onFailure { err ->
@@ -915,6 +920,24 @@ private fun SalesRecordEditorDialog(
 private fun formatEditableAmount(value: Double): String {
     val asLong = value.toLong()
     return if (value == asLong.toDouble()) asLong.toString() else value.toString()
+}
+
+private const val MAX_UPLOAD_SHEET_BYTES = 25 * 1024 * 1024
+
+private fun readBoundedUploadBytes(input: java.io.InputStream): ByteArray {
+    val out = java.io.ByteArrayOutputStream()
+    val buffer = ByteArray(8192)
+    var total = 0
+    while (true) {
+        val read = input.read(buffer)
+        if (read <= 0) break
+        total += read
+        if (total > MAX_UPLOAD_SHEET_BYTES) {
+            throw IllegalArgumentException("Selected file is too large (max 25 MB).")
+        }
+        out.write(buffer, 0, read)
+    }
+    return out.toByteArray()
 }
 
 private fun queryFileName(context: android.content.Context, uri: Uri): String? {

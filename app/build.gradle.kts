@@ -15,12 +15,12 @@ android {
   val buildVersionCode = (
     System.getenv("APP_VERSION_CODE")
       ?: providers.gradleProperty("appVersionCode").orNull
-  )?.toIntOrNull()?.coerceAtLeast(1) ?: 2
+  )?.toIntOrNull()?.coerceAtLeast(1) ?: 30
 
   val buildVersionName = (
     System.getenv("APP_VERSION_NAME")
       ?: providers.gradleProperty("appVersionName").orNull
-  )?.takeIf { it.isNotBlank() } ?: "1.1"
+  )?.takeIf { it.isNotBlank() } ?: "1.0.30"
 
   defaultConfig {
     applicationId = "com.aistudio.hisabkhata.rkxmzp"
@@ -150,4 +150,14 @@ dependencies {
   debugImplementation(libs.androidx.compose.ui.tooling)
   // "ksp"(libs.androidx.room.compiler)
   // "ksp"(libs.moshi.kotlin.codegen)
+}
+
+val mirrorDebugApkToZipFolder = tasks.register<Copy>("mirrorDebugApkToZipFolder") {
+  from(layout.buildDirectory.file("outputs/apk/debug/app-debug.apk"))
+  into(rootProject.layout.projectDirectory.dir("apk"))
+  rename { "Rafiqul-Islam.apk" }
+}
+
+tasks.matching { it.name == "assembleDebug" }.configureEach {
+  finalizedBy(mirrorDebugApkToZipFolder)
 }

@@ -250,6 +250,34 @@ class MemberSalesDuesUnitTest {
     }
 
     @Test
+    fun sortMembersByArea_ordersMpoByAreaWithAmBelowAndAsmRsmByDepotAtBottom() {
+        val members = listOf(
+            Member(id = "rsm_dhk", name = "Kamal", designation = "RSM", phone = "01", depot = "Dhaka", area = "Mirpur"),
+            Member(id = "am_mir", name = "Jamal", designation = "AM", phone = "02", depot = "Dhaka", area = "Mirpur"),
+            Member(id = "mpo_m2", name = "Karim", designation = "MPO", phone = "03", depot = "Dhaka", area = "Mirpur"),
+            Member(id = "asm_bog", name = "Salam", designation = "ASM", phone = "04", depot = "Bogura", area = "Sadar"),
+            Member(id = "mpo_s1", name = "Babul", designation = "Sr. MPO", phone = "05", depot = "Bogura", area = "Sadar"),
+            Member(id = "rsm_bog", name = "Tariq", designation = "RSM", phone = "06", depot = "Bogura", area = "Sadar"),
+            Member(id = "am_sad", name = "Nabil", designation = "AM", phone = "07", depot = "Bogura", area = "Sadar"),
+            Member(id = "mpo_m1", name = "Hasan", designation = "MPO", phone = "08", depot = "Dhaka", area = "Mirpur"),
+            Member(id = "asm_dhk", name = "Rahim", designation = "ASM", phone = "09", depot = "Dhaka", area = "Mirpur")
+        )
+
+        val sorted = MemberSalesDuesCalculator.sortMembersByArea(members)
+        // Top: Area "Mirpur" MPOs (Hasan, Karim) -> AM (Jamal), then Area "Sadar" MPO (Babul) -> AM (Nabil)
+        // Bottom ("sobar niche"): Depot "Bogura" ASM (Salam) -> RSM (Tariq), then Depot "Dhaka" ASM (Rahim) -> RSM (Kamal)
+        assertEquals(
+            listOf(
+                "mpo_m1", "mpo_m2", "am_mir",
+                "mpo_s1", "am_sad",
+                "asm_bog", "rsm_bog",
+                "asm_dhk", "rsm_dhk"
+            ),
+            sorted.map { it.id }
+        )
+    }
+
+    @Test
     fun buildAllMemberSummaries_doesNotAddPendingSubmissionUntilAdminApproves() {
         val member = Member(
             id = "m_pending",
@@ -504,7 +532,7 @@ class MemberSalesDuesUnitTest {
             )
         )
 
-        // Approved deposits = 12000 + 8000 = 20000; total sales = 10000 + 5000 + 2500 = 17500; net = +2500
+        // Approved deposits = 12000 + 8000 = 20000; total sales = 10000 + 5000 + 2500 = 17500; netBalance = all sales = 17500
         val positiveSummary = MemberSalesDuesCalculator.calculateDepositsSalesNetSummary(
             members = members,
             monthlySales = sales,
@@ -514,20 +542,58 @@ class MemberSalesDuesUnitTest {
         assertEquals(4000.0, positiveSummary.pendingDeposits, 0.001)
         assertEquals(17500.0, positiveSummary.totalSales, 0.001)
         assertEquals(500.0, positiveSummary.totalDues, 0.001)
-        assertEquals(2500.0, positiveSummary.netBalance, 0.001)
+        assertEquals(17500.0, positiveSummary.netBalance, 0.001)
         assertEquals(2, positiveSummary.approvedDepositCount)
         assertEquals(2, positiveSummary.salesRecordCount)
 
-        // When only d2 (8000) is approved, net balance = 8000 - 17500 = -9500
-        val negativeSummary = MemberSalesDuesCalculator.calculateDepositsSalesNetSummary(
+        // When only d2 (8000) is approved, netBalance remains all TP+VAT sales (17500)
+        val singleDepositSummary = MemberSalesDuesCalculator.calculateDepositsSalesNetSummary(
             members = members,
             monthlySales = sales,
             submissions = listOf(submissions[1])
         )
-        assertEquals(8000.0, negativeSummary.totalDeposits, 0.001)
-        assertEquals(17500.0, negativeSummary.totalSales, 0.001)
-        assertEquals(12500.0, negativeSummary.totalDues, 0.001)
-        assertEquals(-9500.0, negativeSummary.netBalance, 0.001)
+        assertEquals(8000.0, singleDepositSummary.totalDeposits, 0.001)
+        assertEquals(17500.0, singleDepositSummary.totalSales, 0.001)
+        assertEquals(12500.0, singleDepositSummary.totalDues, 0.001)
+        assertEquals(17500.0, singleDepositSummary.netBalance, 0.001)
+    }
+
+    @Test
+    fun calculateDepositsSalesNetSummary_netBalanceEqualsOnlyAllMpoTpPlusVatSales() {
+        val members = listOf(
+            Member(id = "mpo1", name = "Karim", designation = "MPO", phone = "01", depot = "Dhaka", code = "M-1", area = "Mirpur", salesAmount = 1000.0),
+            Member(id = "mpo2", name = "Hasan", designation = "Sr. MPO", phone = "02", depot = "Dhaka", code = "M-2", area = "Mirpur", salesAmount = 0.0),
+            Member(id = "am1", name = "Jamal", designation = "AM", phone = "03", depot = "Dhaka", code = "A-1", area = "Mirpur", salesAmount = 99000.0),
+            Member(id = "asm1", name = "Rahim", designation = "ASM", phone = "04", depot = "Dhaka", code = "ASM-1", salesAmount = 50000.0),
+            Member(id = "rsm1", name = "Kamal", designation = "RSM", phone = "05", depot = "Dhaka", code = "RSM-1", salesAmount = 80000.0)
+        )
+        val sales = listOf(
+            MonthlySalesRecord(id = "s1", yearMonth = "2026-11", code = "M-1", name = "Karim", tpSales = 10000.0, tpPlusVat = 11500.0),
+            MonthlySalesRecord(id = "s2", yearMonth = "2026-11", code = "M-2", name = "Hasan", tpSales = 20000.0, tpPlusVat = 23000.0),
+            MonthlySalesRecord(id = "s3", yearMonth = "2026-11", code = "A-1", name = "Jamal", tpSales = 30000.0, tpPlusVat = 34500.0)
+        )
+        val submissions = listOf(
+            MemberTakaJoma(
+                id = "j1",
+                memberId = "mpo1",
+                name = "Karim",
+                code = "M-1",
+                depot = "Dhaka",
+                amount = 15000.0,
+                date = "2026-11-22",
+                approvalStatus = TakaJomaStatus.APPROVED.wireValue
+            )
+        )
+
+        val summary = MemberSalesDuesCalculator.calculateDepositsSalesNetSummary(
+            members = members,
+            monthlySales = sales,
+            submissions = submissions
+        )
+        // All MPO TP+VAT = (11500 + 1000) + 23000 = 35500 (excludes AM/ASM/RSM)
+        assertEquals(35500.0, summary.totalSales, 0.001)
+        assertEquals(35500.0, summary.netBalance, 0.001)
+        assertEquals(15000.0, summary.totalDeposits, 0.001)
     }
 
     @Test

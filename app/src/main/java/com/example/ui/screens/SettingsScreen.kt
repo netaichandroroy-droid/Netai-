@@ -39,6 +39,7 @@ import androidx.compose.material.icons.outlined.FileUpload
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.LinkOff
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Payments
@@ -91,6 +92,7 @@ import com.example.data.AiCallCenterPrefsStore
 import com.example.data.AppUpdateStatus
 import com.example.data.AppUpdateUiState
 import com.example.data.CloudSyncUiState
+import com.example.data.MemberAppLinkStore
 import com.example.model.Member
 import com.example.ui.AiCallCenterUiState
 import com.example.ui.AiVoiceUiState
@@ -147,6 +149,7 @@ fun SettingsScreen(
     onOpenOnlinePayment: () -> Unit,
     onOpenAiCallCenter: () -> Unit = {},
     onOpenMemberAppLink: () -> Unit = {},
+    onOpenWebsite: () -> Unit = {},
     onOpenChangePassword: () -> Unit,
     onAppLogout: () -> Unit,
     onExportJson: () -> Unit,
@@ -336,6 +339,19 @@ fun SettingsScreen(
                     iconGlowColor = NeonCyan,
                     onClick = onOpenMemberAppLink,
                     testTag = "settings_member_app_link_item"
+                )
+                SettingsListDivider()
+
+                SettingsListOptionRow(
+                    icon = Icons.Outlined.Language,
+                    title = "Web Portal (Website)",
+                    subtitle = MemberAppLinkStore.resolveDisplayUrl(memberAppDownloadUrl),
+                    badgeText = "Open",
+                    badgeBg = onBg,
+                    badgeFg = onFg,
+                    iconGlowColor = NeonEmerald,
+                    onClick = onOpenWebsite,
+                    testTag = "settings_open_website_item"
                 )
                 SettingsListDivider()
 

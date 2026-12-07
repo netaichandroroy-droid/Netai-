@@ -7,7 +7,8 @@ import org.json.JSONObject
 
 class CloudSyncPrefsStore(context: Context) {
 
-    private val prefs = context.applicationContext.getSharedPreferences(
+    private val appContext = context.applicationContext
+    private val prefs = appContext.getSharedPreferences(
         PREFS_NAME,
         Context.MODE_PRIVATE
     )
@@ -23,13 +24,131 @@ class CloudSyncPrefsStore(context: Context) {
         }
     }
 
+    private fun ensureAuthSessionHydratedLocked() {
+        val hasPrefs = prefs.contains(KEY_EXPLICIT_GOOGLE_SIGN_OUT) ||
+            prefs.contains(KEY_HAS_GOOGLE_SESSION) ||
+            prefs.contains(KEY_GOOGLE_EMAIL)
+        if (hasPrefs) return
+        val raw = DurableLocalVault.getSection(appContext, VAULT_SECTION_AUTH_SESSION) ?: return
+        runCatching {
+            val obj = JSONObject(raw)
+            prefs.edit(commit = true) {
+                putBoolean(
+                    KEY_EXPLICIT_GOOGLE_SIGN_OUT,
+                    obj.optBoolean(KEY_EXPLICIT_GOOGLE_SIGN_OUT, false)
+                )
+                putBoolean(
+                    KEY_HAS_GOOGLE_SESSION,
+                    obj.optBoolean(KEY_HAS_GOOGLE_SESSION, false)
+                )
+                val email = obj.optString(KEY_GOOGLE_EMAIL, "").trim()
+                if (email.isNotEmpty()) putString(KEY_GOOGLE_EMAIL, email)
+                val name = obj.optString(KEY_GOOGLE_NAME, "").trim()
+                if (name.isNotEmpty()) putString(KEY_GOOGLE_NAME, name)
+                val uid = obj.optString(KEY_GOOGLE_UID, "").trim()
+                if (uid.isNotEmpty()) putString(KEY_GOOGLE_UID, uid)
+            }
+        }
+    }
+
+    private fun mirrorAuthSessionToVaultLocked() {
+        val obj = JSONObject().apply {
+            put(KEY_EXPLICIT_GOOGLE_SIGN_OUT, prefs.getBoolean(KEY_EXPLICIT_GOOGLE_SIGN_OUT, false))
+            put(KEY_HAS_GOOGLE_SESSION, prefs.getBoolean(KEY_HAS_GOOGLE_SESSION, false))
+            put(KEY_GOOGLE_EMAIL, prefs.getString(KEY_GOOGLE_EMAIL, "").orEmpty())
+            put(KEY_GOOGLE_NAME, prefs.getString(KEY_GOOGLE_NAME, "").orEmpty())
+            put(KEY_GOOGLE_UID, prefs.getString(KEY_GOOGLE_UID, "").orEmpty())
+        }
+        DurableLocalVault.putSection(appContext, VAULT_SECTION_AUTH_SESSION, obj.toString())
+    }
+
     fun isExplicitGoogleSignOut(): Boolean {
-        return prefs.getBoolean(KEY_EXPLICIT_GOOGLE_SIGN_OUT, false)
+        synchronized(pendingLock) {
+            ensureAuthSessionHydratedLocked()
+            return prefs.getBoolean(KEY_EXPLICIT_GOOGLE_SIGN_OUT, false)
+        }
     }
 
     fun setExplicitGoogleSignOut(signedOut: Boolean) {
-        prefs.edit(commit = true) {
-            putBoolean(KEY_EXPLICIT_GOOGLE_SIGN_OUT, signedOut)
+        synchronized(pendingLock) {
+            ensureAuthSessionHydratedLocked()
+            prefs.edit(commit = true) {
+                putBoolean(KEY_EXPLICIT_GOOGLE_SIGN_OUT, signedOut)
+                if (signedOut) {
+                    putBoolean(KEY_HAS_GOOGLE_SESSION, false)
+                }
+            }
+            mirrorAuthSessionToVaultLocked()
+        }
+    }
+
+    fun saveSignedInGoogleAccount(
+        email: String,
+        displayName: String = "",
+        uid: String = ""
+    ) {
+        synchronized(pendingLock) {
+            ensureAuthSessionHydratedLocked()
+            val cleanEmail = email.trim()
+            val cleanName = displayName.trim()
+            val cleanUid = uid.trim()
+            prefs.edit(commit = true) {
+                putBoolean(KEY_EXPLICIT_GOOGLE_SIGN_OUT, false)
+                putBoolean(KEY_HAS_GOOGLE_SESSION, true)
+                if (cleanEmail.isNotEmpty()) {
+                    putString(KEY_GOOGLE_EMAIL, cleanEmail)
+                }
+                if (cleanName.isNotEmpty()) {
+                    putString(KEY_GOOGLE_NAME, cleanName)
+                }
+                if (cleanUid.isNotEmpty()) {
+                    putString(KEY_GOOGLE_UID, cleanUid)
+                }
+            }
+            mirrorAuthSessionToVaultLocked()
+        }
+    }
+
+    fun markExplicitGoogleSignOut() {
+        synchronized(pendingLock) {
+            ensureAuthSessionHydratedLocked()
+            prefs.edit(commit = true) {
+                putBoolean(KEY_EXPLICIT_GOOGLE_SIGN_OUT, true)
+                putBoolean(KEY_HAS_GOOGLE_SESSION, false)
+                remove(KEY_GOOGLE_EMAIL)
+                remove(KEY_GOOGLE_NAME)
+                remove(KEY_GOOGLE_UID)
+            }
+            mirrorAuthSessionToVaultLocked()
+        }
+    }
+
+    fun hasSavedGoogleSession(): Boolean {
+        synchronized(pendingLock) {
+            ensureAuthSessionHydratedLocked()
+            return !prefs.getBoolean(KEY_EXPLICIT_GOOGLE_SIGN_OUT, false) &&
+                prefs.getBoolean(KEY_HAS_GOOGLE_SESSION, false)
+        }
+    }
+
+    fun getSavedGoogleEmail(): String {
+        synchronized(pendingLock) {
+            ensureAuthSessionHydratedLocked()
+            return prefs.getString(KEY_GOOGLE_EMAIL, "")?.trim().orEmpty()
+        }
+    }
+
+    fun getSavedGoogleName(): String {
+        synchronized(pendingLock) {
+            ensureAuthSessionHydratedLocked()
+            return prefs.getString(KEY_GOOGLE_NAME, "")?.trim().orEmpty()
+        }
+    }
+
+    fun getSavedGoogleUid(): String {
+        synchronized(pendingLock) {
+            ensureAuthSessionHydratedLocked()
+            return prefs.getString(KEY_GOOGLE_UID, "")?.trim().orEmpty()
         }
     }
 
@@ -293,8 +412,13 @@ class CloudSyncPrefsStore(context: Context) {
 
     companion object {
         private const val PREFS_NAME = "hisab_cloud_sync_prefs"
+        private const val VAULT_SECTION_AUTH_SESSION = "cloud_google_auth_session_json"
         private const val KEY_AUTO_SYNC_ENABLED = "auto_sync_enabled"
         private const val KEY_EXPLICIT_GOOGLE_SIGN_OUT = "explicit_google_sign_out"
+        private const val KEY_HAS_GOOGLE_SESSION = "has_google_session"
+        private const val KEY_GOOGLE_EMAIL = "saved_google_email"
+        private const val KEY_GOOGLE_NAME = "saved_google_name"
+        private const val KEY_GOOGLE_UID = "saved_google_uid"
         private const val KEY_LAST_SYNCED_AT_MS = "last_synced_at_ms"
         private const val KEY_LAST_RESTORED_AT_MS = "last_restored_at_ms"
         private const val KEY_LAST_RESTORE_SUMMARY = "last_restore_summary"

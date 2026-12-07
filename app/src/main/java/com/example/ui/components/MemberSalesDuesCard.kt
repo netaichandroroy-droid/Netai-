@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -62,6 +64,7 @@ import com.example.ui.theme.ExpenseSurface
 import com.example.ui.theme.IncomeEmerald
 import com.example.ui.theme.IncomeSurface
 import com.example.ui.theme.NagadAccent
+import com.example.ui.theme.NeonCyan
 
 @Composable
 fun MemberSalesDuesCard(
@@ -81,10 +84,14 @@ fun MemberSalesDuesCard(
     var inspectingSummary by remember { mutableStateOf<MemberSalesDuesSummary?>(null) }
 
     val summaries = remember(members, monthlySales, submissions) {
-        MemberSalesDuesCalculator.buildAllMemberSummaries(
+        val rawSummaries = MemberSalesDuesCalculator.buildAllMemberSummaries(
             members = members,
             monthlySales = monthlySales,
             submissions = submissions
+        )
+        MemberSalesDuesCalculator.sortSummariesByHierarchy(
+            summaries = rawSummaries,
+            members = members
         )
     }
     val totals = remember(summaries) {
@@ -109,9 +116,16 @@ fun MemberSalesDuesCard(
         maxWidth: Dp
     ): Dp {
         val headerPx = textMeasurer.measure(header, style = tableHeaderStyle).size.width
-        val maxValPx = values.maxOfOrNull { value ->
-            textMeasurer.measure(value.ifBlank { "-" }, style = tableBodyStyle).size.width
-        } ?: 0
+        val sampled = values.asSequence()
+            .map { it.ifBlank { "-" } }
+            .distinct()
+            .sortedByDescending { it.length }
+            .take(15)
+        var maxValPx = 0
+        for (value in sampled) {
+            val w = textMeasurer.measure(value, style = tableBodyStyle).size.width
+            if (w > maxValPx) maxValPx = w
+        }
         val widestDp = with(density) { maxOf(headerPx, maxValPx).toDp() } + 14.dp
         return widestDp.coerceIn(minWidth, maxWidth)
     }
@@ -282,6 +296,127 @@ fun MemberSalesDuesCard(
                     val resolvedSalesW = salesColW + (extraWidth * 0.18f)
                     val resolvedJomaW = jomaColW + (extraWidth * 0.18f)
                     val resolvedDuesW = duesColW + (extraWidth * 0.18f)
+                    val totalTableW = resolvedCodeW + resolvedNameW + resolvedSalesW + resolvedJomaW + resolvedDuesW + 4.dp
+                    val headerRowH = 38.dp
+                    val dataRowH = 42.dp
+
+                    val renderSummaryRow: @Composable (Int, MemberSalesDuesSummary) -> Unit = { index, summary ->
+                        val rowBg = if (index % 2 == 0) {
+                            Color.White.copy(alpha = 0.04f)
+                        } else {
+                            Color.White.copy(alpha = 0.08f)
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .width(totalTableW)
+                                .height(dataRowH)
+                                .background(rowBg)
+                                .clickable { inspectingSummary = summary }
+                                .testTag("admin_member_dues_row_${summary.memberId}"),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(resolvedCodeW)
+                                    .fillMaxHeight()
+                                    .padding(horizontal = 5.dp, vertical = 4.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = summary.code.ifBlank { "-" },
+                                    style = tableBodyStyle,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            DuesVerticalBorder(borderColor)
+
+                            Box(
+                                modifier = Modifier
+                                    .width(resolvedNameW)
+                                    .fillMaxHeight()
+                                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                                contentAlignment = Alignment.CenterStart
+                            ) {
+                                Column {
+                                    Text(
+                                        text = summary.name,
+                                        style = tableBodyStyle.copy(fontWeight = FontWeight.SemiBold),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (summary.pendingCount > 0) {
+                                        Text(
+                                            text = "Pending: ${BanglaFormatters.formatBdt(summary.pendingJoma)}",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                                            color = NagadAccent,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                            DuesVerticalBorder(borderColor)
+
+                            Box(
+                                modifier = Modifier
+                                    .width(resolvedSalesW)
+                                    .fillMaxHeight()
+                                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                                contentAlignment = Alignment.CenterEnd
+                            ) {
+                                Text(
+                                    text = BanglaFormatters.formatBdt(summary.totalSales),
+                                    style = tableBodyStyle.copy(fontWeight = FontWeight.Medium),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    textAlign = TextAlign.End,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            DuesVerticalBorder(borderColor)
+
+                            Box(
+                                modifier = Modifier
+                                    .width(resolvedJomaW)
+                                    .fillMaxHeight()
+                                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                                contentAlignment = Alignment.CenterEnd
+                            ) {
+                                Text(
+                                    text = BanglaFormatters.formatBdt(summary.approvedJoma),
+                                    style = tableBodyStyle.copy(fontWeight = FontWeight.Bold),
+                                    color = IncomeEmerald,
+                                    textAlign = TextAlign.End,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            DuesVerticalBorder(borderColor)
+
+                            Box(
+                                modifier = Modifier
+                                    .width(resolvedDuesW)
+                                    .fillMaxHeight()
+                                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                                contentAlignment = Alignment.CenterEnd
+                            ) {
+                                Text(
+                                    text = BanglaFormatters.formatBdt(summary.dues),
+                                    style = tableBodyStyle.copy(fontWeight = FontWeight.Bold),
+                                    color = if (summary.dues > 0.0) ExpenseCrimson else IncomeEmerald,
+                                    textAlign = TextAlign.End,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        HorizontalDivider(modifier = Modifier.width(totalTableW), thickness = 1.dp, color = borderColor)
+                    }
 
                     Box(
                         modifier = Modifier
@@ -293,8 +428,9 @@ fun MemberSalesDuesCard(
                         ) {
                             Row(
                                 modifier = Modifier
-                                    .height(IntrinsicSize.Min)
-                                    .background(MaterialTheme.colorScheme.primaryContainer)
+                                    .width(totalTableW)
+                                    .height(headerRowH)
+                                    .background(NeonCyan.copy(alpha = 0.14f))
                                     .testTag("admin_member_sales_dues_header"),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -309,130 +445,33 @@ fun MemberSalesDuesCard(
                                 DuesHeaderCell("Dues", resolvedDuesW, tableHeaderStyle, TextAlign.End)
                             }
 
-                            HorizontalDivider(thickness = 1.dp, color = borderColor)
+                            HorizontalDivider(modifier = Modifier.width(totalTableW), thickness = 1.dp, color = borderColor)
 
-                            displayedSummaries.forEachIndexed { index, summary ->
-                                val rowBg = if (index % 2 == 0) {
-                                    MaterialTheme.colorScheme.surface
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
-                                }
-
-                                Row(
+                            if (displayedSummaries.size > 15) {
+                                LazyColumn(
                                     modifier = Modifier
-                                        .height(IntrinsicSize.Min)
-                                        .background(rowBg)
-                                        .clickable { inspectingSummary = summary }
-                                        .testTag("admin_member_dues_row_${summary.memberId}"),
-                                    verticalAlignment = Alignment.CenterVertically
+                                        .width(totalTableW)
+                                        .height(420.dp)
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .width(resolvedCodeW)
-                                            .fillMaxHeight()
-                                            .padding(horizontal = 5.dp, vertical = 5.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = summary.code.ifBlank { "-" },
-                                            style = tableBodyStyle,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    DuesVerticalBorder(borderColor)
-
-                                    Box(
-                                        modifier = Modifier
-                                            .width(resolvedNameW)
-                                            .fillMaxHeight()
-                                            .padding(horizontal = 6.dp, vertical = 5.dp),
-                                        contentAlignment = Alignment.CenterStart
-                                    ) {
-                                        Column {
-                                            Text(
-                                                text = summary.name,
-                                                style = tableBodyStyle.copy(fontWeight = FontWeight.SemiBold),
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            if (summary.pendingCount > 0) {
-                                                Text(
-                                                    text = "Pending: ${BanglaFormatters.formatBdt(summary.pendingJoma)}",
-                                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                                                    color = NagadAccent,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                        }
-                                    }
-                                    DuesVerticalBorder(borderColor)
-
-                                    Box(
-                                        modifier = Modifier
-                                            .width(resolvedSalesW)
-                                            .fillMaxHeight()
-                                            .padding(horizontal = 6.dp, vertical = 5.dp),
-                                        contentAlignment = Alignment.CenterEnd
-                                    ) {
-                                        Text(
-                                            text = BanglaFormatters.formatBdt(summary.totalSales),
-                                            style = tableBodyStyle.copy(fontWeight = FontWeight.Medium),
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            textAlign = TextAlign.End,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    DuesVerticalBorder(borderColor)
-
-                                    Box(
-                                        modifier = Modifier
-                                            .width(resolvedJomaW)
-                                            .fillMaxHeight()
-                                            .padding(horizontal = 6.dp, vertical = 5.dp),
-                                        contentAlignment = Alignment.CenterEnd
-                                    ) {
-                                        Text(
-                                            text = BanglaFormatters.formatBdt(summary.approvedJoma),
-                                            style = tableBodyStyle.copy(fontWeight = FontWeight.Bold),
-                                            color = IncomeEmerald,
-                                            textAlign = TextAlign.End,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    DuesVerticalBorder(borderColor)
-
-                                    Box(
-                                        modifier = Modifier
-                                            .width(resolvedDuesW)
-                                            .fillMaxHeight()
-                                            .padding(horizontal = 6.dp, vertical = 5.dp),
-                                        contentAlignment = Alignment.CenterEnd
-                                    ) {
-                                        Text(
-                                            text = BanglaFormatters.formatBdt(summary.dues),
-                                            style = tableBodyStyle.copy(fontWeight = FontWeight.Bold),
-                                            color = if (summary.dues > 0.0) ExpenseCrimson else IncomeEmerald,
-                                            textAlign = TextAlign.End,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
+                                    itemsIndexed(
+                                        items = displayedSummaries,
+                                        key = { _, s -> s.memberId }
+                                    ) { index, summary ->
+                                        renderSummaryRow(index, summary)
                                     }
                                 }
-
-                                HorizontalDivider(thickness = 1.dp, color = borderColor)
+                            } else {
+                                displayedSummaries.forEachIndexed { index, summary ->
+                                    renderSummaryRow(index, summary)
+                                }
                             }
 
                             // Totals footer row
                             Row(
                                 modifier = Modifier
-                                    .height(IntrinsicSize.Min)
-                                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                                    .width(totalTableW)
+                                    .height(headerRowH)
+                                    .background(Color.White.copy(alpha = 0.10f)),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Box(

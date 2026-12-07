@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -48,6 +49,7 @@ import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -90,6 +92,7 @@ import com.example.data.MemberAppLinkStore
 import com.example.model.BanglaFormatters
 import com.example.model.Member
 import com.example.model.MemberSalesDuesCalculator
+import com.example.model.ReportAnalyticsCalculator
 import com.example.ui.components.GlassCardSurface
 import com.example.ui.components.GlossyFormSectionHeader
 import com.example.ui.components.GlossyInnerMetricTile
@@ -111,6 +114,7 @@ import com.example.ui.theme.MetallicSilverRim
 import com.example.ui.theme.NeonBlue
 import com.example.ui.theme.NeonCyan
 import com.example.ui.theme.NeonEmerald
+import com.example.ui.theme.NeonGold
 import com.example.ui.theme.NeonPurple
 
 @Composable
@@ -135,7 +139,8 @@ fun MemberListScreen(
     onResetPassword: ((Member) -> Unit)? = null,
     modifier: Modifier = Modifier,
     isSaving: Boolean = false,
-    externalSaveError: String? = null
+    externalSaveError: String? = null,
+    isLoading: Boolean = false
 ) {
     val borderColor = MaterialTheme.colorScheme.outline
 
@@ -161,7 +166,7 @@ fun MemberListScreen(
     val tableBodyStyle = MaterialTheme.typography.bodySmall.copy(
         fontSize = 12.sp
     )
-    val tableRowHeight = 33.dp
+    val tableRowHeight = 36.dp
 
     fun measureColumnWidth(
         header: String,
@@ -170,9 +175,16 @@ fun MemberListScreen(
         maxWidth: Dp
     ): Dp {
         val headerPx = textMeasurer.measure(header, style = tableHeaderStyle).size.width
-        val maxValPx = values.maxOfOrNull { text ->
-            textMeasurer.measure(text.ifBlank { "-" }, style = tableBodyStyle).size.width
-        } ?: 0
+        val sampled = values.asSequence()
+            .map { it.ifBlank { "-" } }
+            .distinct()
+            .sortedByDescending { it.length }
+            .take(15)
+        var maxValPx = 0
+        for (text in sampled) {
+            val w = textMeasurer.measure(text, style = tableBodyStyle).size.width
+            if (w > maxValPx) maxValPx = w
+        }
         val widestDp = with(density) { maxOf(headerPx, maxValPx).toDp() } + 10.dp
         return widestDp.coerceIn(minWidth, maxWidth)
     }
@@ -199,233 +211,297 @@ fun MemberListScreen(
     val activeColWidth = 46.dp
     val actionColWidth = 56.dp
 
-    LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(vertical = 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(5.dp)
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(horizontal = 4.dp, vertical = 4.dp)
+            .glossyMetallicSurface(
+                shape = RoundedCornerShape(22.dp),
+                accentColor = NeonCyan,
+                secondaryGlow = NeonEmerald,
+                borderWidth = 1.4.dp
+            )
     ) {
-        item {
-            GlassCardSurface(
-                contentPadding = PaddingValues(vertical = 4.dp)
+        if (isLoading) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                if (displayedMembers.isEmpty()) {
+                CircularProgressIndicator(
+                    modifier = Modifier
+                        .size(20.dp)
+                        .testTag("members_firebase_loading_indicator"),
+                    strokeWidth = 2.2.dp,
+                    color = NeonCyan
+                )
+                Text(
+                    text = "Loading member data...",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = GlassTextSecondary
+                )
+            }
+            HorizontalDivider(thickness = 0.8.dp, color = Color.White.copy(alpha = 0.14f))
+        }
+
+        if (displayedMembers.isEmpty()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 32.dp, horizontal = 16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                GlossyNeonIconOrb(
+                    icon = Icons.Outlined.Groups,
+                    contentDescription = null,
+                    glowColor = NeonCyan,
+                    size = 56.dp,
+                    iconSize = 28.dp
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = if (isLoading) {
+                        "Syncing cloud member directory..."
+                    } else {
+                        "No members added yet. Tap 'Member +' above to create your member list."
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = GlassTextSecondary,
+                    textAlign = TextAlign.Center
+                )
+            }
+        } else {
+            BoxWithConstraints(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp, vertical = 6.dp)
+            ) {
+                val borderOverhead = 9.dp
+                val baseTotal = baseSlW + baseCodeW + baseNameW + baseDesigW + baseAreaW +
+                    baseDepotW + activeColWidth + actionColWidth + borderOverhead
+                val extraWidth = (maxWidth - baseTotal).coerceAtLeast(0.dp)
+                val codeColWidth = baseCodeW + (extraWidth * 0.12f)
+                val nameColWidth = baseNameW + (extraWidth * 0.28f)
+                val designationColWidth = baseDesigW + (extraWidth * 0.16f)
+                val areaColWidth = baseAreaW + (extraWidth * 0.22f)
+                val depotColWidth = baseDepotW + (extraWidth * 0.22f)
+                val totalTableWidth = baseSlW + codeColWidth + nameColWidth + designationColWidth +
+                    areaColWidth + depotColWidth + activeColWidth + actionColWidth + 7.dp
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .horizontalScroll(tableHorizontalScroll)
+                ) {
                     Column(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 32.dp, horizontal = 16.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
+                            .width(totalTableWidth)
+                            .fillMaxHeight()
+                            .border(1.dp, borderColor)
                     ) {
-                        GlossyNeonIconOrb(
-                            icon = Icons.Outlined.Groups,
-                            contentDescription = null,
-                            glowColor = NeonCyan,
-                            size = 56.dp,
-                            iconSize = 28.dp
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Text(
-                            text = "No members added yet. Tap 'Member +' above to create your member list.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = GlassTextSecondary,
-                            textAlign = TextAlign.Center
-                        )
-                    }
-                } else {
-                    BoxWithConstraints(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 6.dp, vertical = 6.dp)
-                    ) {
-                        val borderOverhead = 9.dp
-                        val baseTotal = baseSlW + baseCodeW + baseNameW + baseDesigW + baseAreaW +
-                            baseDepotW + activeColWidth + actionColWidth + borderOverhead
-                        val extraWidth = (maxWidth - baseTotal).coerceAtLeast(0.dp)
-                        val codeColWidth = baseCodeW + (extraWidth * 0.12f)
-                        val nameColWidth = baseNameW + (extraWidth * 0.28f)
-                        val designationColWidth = baseDesigW + (extraWidth * 0.16f)
-                        val areaColWidth = baseAreaW + (extraWidth * 0.22f)
-                        val depotColWidth = baseDepotW + (extraWidth * 0.22f)
-
-                        Box(
+                        // Pinned all-bordered Header Row
+                        Row(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(tableHorizontalScroll)
+                                .width(totalTableWidth)
+                                .height(tableRowHeight)
+                                .background(NeonCyan.copy(alpha = 0.14f)),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column(
-                                modifier = Modifier.border(1.dp, borderColor)
-                            ) {
-                                // All-bordered Header Row
+                            TableHeaderCell("SL", baseSlW, tableHeaderStyle, textAlign = TextAlign.Center)
+                            TableVerticalBorder(borderColor)
+                            TableHeaderCell("Code", codeColWidth, tableHeaderStyle)
+                            TableVerticalBorder(borderColor)
+                            TableHeaderCell("Name", nameColWidth, tableHeaderStyle)
+                            TableVerticalBorder(borderColor)
+                            TableHeaderCell("Desig:", designationColWidth, tableHeaderStyle)
+                            TableVerticalBorder(borderColor)
+                            TableHeaderCell("Area", areaColWidth, tableHeaderStyle)
+                            TableVerticalBorder(borderColor)
+                            TableHeaderCell("Depot", depotColWidth, tableHeaderStyle)
+                            TableVerticalBorder(borderColor)
+                            TableHeaderCell("Active", activeColWidth, tableHeaderStyle, textAlign = TextAlign.Center)
+                            TableVerticalBorder(borderColor)
+                            TableHeaderCell("Action", actionColWidth, tableHeaderStyle, textAlign = TextAlign.Center)
+                        }
+
+                        HorizontalDivider(modifier = Modifier.width(totalTableWidth), thickness = 1.dp, color = borderColor)
+
+                        LazyColumn(
+                            modifier = Modifier
+                                .width(totalTableWidth)
+                                .weight(1f)
+                        ) {
+                            itemsIndexed(
+                                items = displayedMembers,
+                                key = { _, member -> member.id }
+                            ) { index, member ->
+                                val rowBg = if (index % 2 == 0) {
+                                    Color.White.copy(alpha = 0.04f)
+                                } else {
+                                    Color.White.copy(alpha = 0.08f)
+                                }
                                 Row(
                                     modifier = Modifier
+                                        .width(totalTableWidth)
                                         .height(tableRowHeight)
-                                        .background(MaterialTheme.colorScheme.primaryContainer),
+                                        .background(rowBg)
+                                        .testTag("member_row_${member.id}"),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    TableHeaderCell("SL", baseSlW, tableHeaderStyle, textAlign = TextAlign.Center)
+                                    TableTextCell(
+                                        text = (index + 1).toString().padStart(2, '0'),
+                                        width = baseSlW,
+                                        style = tableBodyStyle.copy(fontWeight = FontWeight.Bold),
+                                        textAlign = TextAlign.Center,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
                                     TableVerticalBorder(borderColor)
-                                    TableHeaderCell("Code", codeColWidth, tableHeaderStyle)
-                                    TableVerticalBorder(borderColor)
-                                    TableHeaderCell("Name", nameColWidth, tableHeaderStyle)
-                                    TableVerticalBorder(borderColor)
-                                    TableHeaderCell("Desig:", designationColWidth, tableHeaderStyle)
-                                    TableVerticalBorder(borderColor)
-                                    TableHeaderCell("Area", areaColWidth, tableHeaderStyle)
-                                    TableVerticalBorder(borderColor)
-                                    TableHeaderCell("Depot", depotColWidth, tableHeaderStyle)
-                                    TableVerticalBorder(borderColor)
-                                    TableHeaderCell("Active", activeColWidth, tableHeaderStyle, textAlign = TextAlign.Center)
-                                    TableVerticalBorder(borderColor)
-                                    TableHeaderCell("Action", actionColWidth, tableHeaderStyle, textAlign = TextAlign.Center)
-                                }
 
-                                HorizontalDivider(thickness = 1.dp, color = borderColor)
+                                    TableTextCell(
+                                        text = member.code.ifBlank { "-" },
+                                        width = codeColWidth,
+                                        style = tableBodyStyle,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    TableVerticalBorder(borderColor)
 
-                                // All-bordered Member Rows (sorted by Area) with exact equal height to Header Row
-                                displayedMembers.forEachIndexed { index, member ->
-                                    val rowBg = if (index % 2 == 0) {
-                                        MaterialTheme.colorScheme.surface
-                                    } else {
-                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
-                                    }
-                                    Row(
+                                    Box(
                                         modifier = Modifier
-                                            .height(tableRowHeight)
-                                            .background(rowBg)
-                                            .testTag("member_row_${member.id}"),
-                                        verticalAlignment = Alignment.CenterVertically
+                                            .width(nameColWidth)
+                                            .fillMaxHeight()
+                                            .clickable { viewingProfileMemberId = member.id }
+                                            .padding(horizontal = 4.dp, vertical = 2.dp)
+                                            .testTag("view_member_profile_${member.id}"),
+                                        contentAlignment = Alignment.CenterStart
                                     ) {
-                                        TableTextCell(
-                                            text = (index + 1).toString().padStart(2, '0'),
-                                            width = baseSlW,
-                                            style = tableBodyStyle.copy(fontWeight = FontWeight.Bold),
-                                            textAlign = TextAlign.Center,
-                                            color = MaterialTheme.colorScheme.primary
+                                        Text(
+                                            text = member.name,
+                                            style = tableBodyStyle.copy(fontWeight = FontWeight.SemiBold),
+                                            color = MaterialTheme.colorScheme.primary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
-                                        TableVerticalBorder(borderColor)
+                                    }
+                                    TableVerticalBorder(borderColor)
 
-                                        TableTextCell(
-                                            text = member.code.ifBlank { "-" },
-                                            width = codeColWidth,
-                                            style = tableBodyStyle,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                        TableVerticalBorder(borderColor)
+                                    val desigTint = when {
+                                        ReportAnalyticsCalculator.isAsmDesignation(member.designation) ||
+                                            ReportAnalyticsCalculator.isRscDesignation(member.designation) ||
+                                            ReportAnalyticsCalculator.isRsmDesignation(member.designation) -> NeonGold
+                                        ReportAnalyticsCalculator.isAmDesignation(member.designation) -> NeonCyan
+                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                    val desigWeight = if (
+                                        ReportAnalyticsCalculator.isAmDesignation(member.designation) ||
+                                        ReportAnalyticsCalculator.isAsmDesignation(member.designation) ||
+                                        ReportAnalyticsCalculator.isRscDesignation(member.designation) ||
+                                        ReportAnalyticsCalculator.isRsmDesignation(member.designation)
+                                    ) {
+                                        FontWeight.Bold
+                                    } else {
+                                        FontWeight.Normal
+                                    }
+                                    TableTextCell(
+                                        text = member.designation.ifBlank { "-" },
+                                        width = designationColWidth,
+                                        style = tableBodyStyle.copy(fontWeight = desigWeight),
+                                        color = desigTint
+                                    )
+                                    TableVerticalBorder(borderColor)
 
+                                    TableTextCell(
+                                        text = member.area.ifBlank { "-" },
+                                        width = areaColWidth,
+                                        style = tableBodyStyle,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    TableVerticalBorder(borderColor)
+
+                                    TableTextCell(
+                                        text = member.depot.ifBlank { "-" },
+                                        width = depotColWidth,
+                                        style = tableBodyStyle,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    TableVerticalBorder(borderColor)
+
+                                    Box(
+                                        modifier = Modifier
+                                            .width(activeColWidth)
+                                            .fillMaxHeight()
+                                            .clickable { onToggleActive(member.id, !member.isActive) },
+                                        contentAlignment = Alignment.Center
+                                    ) {
                                         Box(
-                                            modifier = Modifier
-                                                .width(nameColWidth)
-                                                .fillMaxHeight()
-                                                .clickable { viewingProfileMemberId = member.id }
-                                                .padding(horizontal = 4.dp, vertical = 2.dp)
-                                                .testTag("view_member_profile_${member.id}"),
-                                            contentAlignment = Alignment.CenterStart
-                                        ) {
-                                            Text(
-                                                text = member.name,
-                                                style = tableBodyStyle.copy(fontWeight = FontWeight.SemiBold),
-                                                color = MaterialTheme.colorScheme.primary,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                        TableVerticalBorder(borderColor)
-
-                                        TableTextCell(
-                                            text = member.designation.ifBlank { "-" },
-                                            width = designationColWidth,
-                                            style = tableBodyStyle,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                        TableVerticalBorder(borderColor)
-
-                                        TableTextCell(
-                                            text = member.area.ifBlank { "-" },
-                                            width = areaColWidth,
-                                            style = tableBodyStyle,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                        TableVerticalBorder(borderColor)
-
-                                        TableTextCell(
-                                            text = member.depot.ifBlank { "-" },
-                                            width = depotColWidth,
-                                            style = tableBodyStyle,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                        TableVerticalBorder(borderColor)
-
-                                        Box(
-                                            modifier = Modifier
-                                                .width(activeColWidth)
-                                                .fillMaxHeight()
-                                                .clickable { onToggleActive(member.id, !member.isActive) },
+                                            modifier = Modifier.wrapContentSize(unbounded = true),
                                             contentAlignment = Alignment.Center
                                         ) {
-                                            Box(
-                                                modifier = Modifier.wrapContentSize(unbounded = true),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Switch(
-                                                    checked = member.isActive,
-                                                    onCheckedChange = { checked ->
-                                                        onToggleActive(member.id, checked)
-                                                    },
-                                                    modifier = Modifier
-                                                        .scale(0.65f)
-                                                        .testTag("member_active_switch_${member.id}")
-                                                )
-                                            }
+                                            Switch(
+                                                checked = member.isActive,
+                                                onCheckedChange = { checked ->
+                                                    onToggleActive(member.id, checked)
+                                                },
+                                                modifier = Modifier
+                                                    .scale(0.65f)
+                                                    .testTag("member_active_switch_${member.id}")
+                                            )
                                         }
-                                        TableVerticalBorder(borderColor)
+                                    }
+                                    TableVerticalBorder(borderColor)
 
-                                        Row(
+                                    Row(
+                                        modifier = Modifier
+                                            .width(actionColWidth)
+                                            .fillMaxHeight()
+                                            .padding(horizontal = 2.dp),
+                                        horizontalArrangement = Arrangement.SpaceEvenly,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Box(
                                             modifier = Modifier
-                                                .width(actionColWidth)
-                                                .fillMaxHeight()
-                                                .padding(horizontal = 2.dp),
-                                            horizontalArrangement = Arrangement.SpaceEvenly,
-                                            verticalAlignment = Alignment.CenterVertically
+                                                .size(26.dp)
+                                                .clip(CircleShape)
+                                                .clickable {
+                                                    editingMemberId = member.id
+                                                    showEditorSheet = true
+                                                }
+                                                .testTag("edit_member_${member.id}"),
+                                            contentAlignment = Alignment.Center
                                         ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(26.dp)
-                                                    .clip(CircleShape)
-                                                    .clickable {
-                                                        editingMemberId = member.id
-                                                        showEditorSheet = true
-                                                    }
-                                                    .testTag("edit_member_${member.id}"),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Outlined.Edit,
-                                                    contentDescription = "Edit",
-                                                    tint = MaterialTheme.colorScheme.primary,
-                                                    modifier = Modifier.size(16.dp)
-                                                )
-                                            }
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(26.dp)
-                                                    .clip(CircleShape)
-                                                    .clickable { deletingMemberId = member.id }
-                                                    .testTag("delete_member_${member.id}"),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Outlined.DeleteOutline,
-                                                    contentDescription = "Delete",
-                                                    tint = MaterialTheme.colorScheme.error,
-                                                    modifier = Modifier.size(16.dp)
-                                                )
-                                            }
+                                            Icon(
+                                                imageVector = Icons.Outlined.Edit,
+                                                contentDescription = "Edit",
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .size(26.dp)
+                                                .clip(CircleShape)
+                                                .clickable { deletingMemberId = member.id }
+                                                .testTag("delete_member_${member.id}"),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.DeleteOutline,
+                                                contentDescription = "Delete",
+                                                tint = MaterialTheme.colorScheme.error,
+                                                modifier = Modifier.size(16.dp)
+                                            )
                                         }
                                     }
+                                }
 
-                                    if (index < displayedMembers.lastIndex) {
-                                        HorizontalDivider(thickness = 1.dp, color = borderColor)
-                                    }
+                                if (index < displayedMembers.lastIndex) {
+                                    HorizontalDivider(
+                                        modifier = Modifier.width(totalTableWidth),
+                                        thickness = 1.dp,
+                                        color = borderColor
+                                    )
                                 }
                             }
                         }
@@ -1276,7 +1352,7 @@ internal fun MemberEditorModalSheet(
                                 .height(52.dp)
                                 .offset(y = 4.dp)
                                 .clip(RoundedCornerShape(14.dp))
-                                .background(Color(0xFF06162E))
+                                .background(Color.Black.copy(alpha = 0.28f))
                         )
                         Button(
                             onClick = {

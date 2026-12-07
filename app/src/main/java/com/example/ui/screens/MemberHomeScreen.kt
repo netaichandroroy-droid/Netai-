@@ -22,6 +22,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -74,7 +75,8 @@ fun MemberHomeScreen(
     selectedSalesMonth: String = BanglaFormatters.currentYearMonth(),
     onShiftSalesMonth: (Int) -> Unit = {},
     onOpenTakaJomaForm: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isLoading: Boolean = false
 ) {
     val salesSummary = remember(member, monthlySales, submissions) {
         MemberSalesDuesCalculator.calculateForMember(
@@ -140,6 +142,34 @@ fun MemberHomeScreen(
             ) {
                 CompositionLocalProvider(LocalContentColor provides GlassTextPrimary) {
                     Column(modifier = Modifier.fillMaxWidth()) {
+                        if (isLoading) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier
+                                        .size(16.dp)
+                                        .testTag("member_dashboard_firebase_loading_indicator"),
+                                    strokeWidth = 2.dp,
+                                    color = NeonCyan
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Syncing cloud data...",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = GlassTextSecondary
+                                )
+                            }
+                            HorizontalDivider(
+                                thickness = 0.8.dp,
+                                color = Color.White.copy(alpha = 0.14f),
+                                modifier = Modifier.padding(horizontal = 12.dp)
+                            )
+                        }
+
                         // Hero Dashboard displaying Sales, Dues, and Total Submit Taka
                         Column(
                             modifier = Modifier
@@ -233,7 +263,7 @@ fun MemberHomeScreen(
                                 Spacer(modifier = Modifier.height(8.dp))
                                 Surface(
                                     shape = RoundedCornerShape(10.dp),
-                                    color = Color(0xFFFFF3CD).copy(alpha = 0.22f)
+                                    color = NagadAccent.copy(alpha = 0.16f)
                                 ) {
                                     Text(
                                         text = "Pending: ${BanglaFormatters.formatBdt(pendingSubmitTaka)} (${salesSummary.pendingCount})",

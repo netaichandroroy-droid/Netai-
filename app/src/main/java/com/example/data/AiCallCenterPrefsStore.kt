@@ -1,6 +1,7 @@
 package com.example.data
 
 import android.content.Context
+import androidx.core.content.edit
 import com.example.ai.FemaleAiVoiceOption
 import org.json.JSONArray
 import org.json.JSONObject
@@ -102,15 +103,15 @@ class AiCallCenterPrefsStore(context: Context) {
         val raw = DurableLocalVault.getSection(appContext, VAULT_CONFIG_SECTION) ?: return
         runCatching {
             val obj = JSONObject(raw)
-            prefs.edit()
-                .putBoolean(KEY_MONDAY_ENABLED, obj.optBoolean(KEY_MONDAY_ENABLED, true))
-                .putString(KEY_ENABLED_DAYS, obj.optString(KEY_ENABLED_DAYS, Calendar.MONDAY.toString()))
-                .putInt(KEY_SCHEDULE_HOUR, obj.optInt(KEY_SCHEDULE_HOUR, 10).coerceIn(0, 23))
-                .putInt(KEY_SCHEDULE_MINUTE, obj.optInt(KEY_SCHEDULE_MINUTE, 0).coerceIn(0, 59))
-                .putBoolean(KEY_AUTO_VOICE, obj.optBoolean(KEY_AUTO_VOICE, true))
-                .putBoolean(KEY_ALSO_DIAL_SIM, obj.optBoolean(KEY_ALSO_DIAL_SIM, false))
-                .putString(KEY_VOICE_ID, obj.optString(KEY_VOICE_ID, FemaleAiVoiceOption.AOEDE.voiceId))
-                .commit()
+            prefs.edit {
+                putBoolean(KEY_MONDAY_ENABLED, obj.optBoolean(KEY_MONDAY_ENABLED, true))
+                putString(KEY_ENABLED_DAYS, obj.optString(KEY_ENABLED_DAYS, Calendar.MONDAY.toString()))
+                putInt(KEY_SCHEDULE_HOUR, obj.optInt(KEY_SCHEDULE_HOUR, 10).coerceIn(0, 23))
+                putInt(KEY_SCHEDULE_MINUTE, obj.optInt(KEY_SCHEDULE_MINUTE, 0).coerceIn(0, 59))
+                putBoolean(KEY_AUTO_VOICE, obj.optBoolean(KEY_AUTO_VOICE, true))
+                putBoolean(KEY_ALSO_DIAL_SIM, obj.optBoolean(KEY_ALSO_DIAL_SIM, false))
+                putString(KEY_VOICE_ID, obj.optString(KEY_VOICE_ID, FemaleAiVoiceOption.AOEDE.voiceId))
+            }
         }
     }
 
@@ -122,15 +123,15 @@ class AiCallCenterPrefsStore(context: Context) {
                 .joinToString(",")
             val hour = config.scheduledHour.coerceIn(0, 23)
             val minute = config.scheduledMinute.coerceIn(0, 59)
-            prefs.edit()
-                .putBoolean(KEY_MONDAY_ENABLED, config.autoCallMondayEnabled)
-                .putString(KEY_ENABLED_DAYS, serializedDays)
-                .putInt(KEY_SCHEDULE_HOUR, hour)
-                .putInt(KEY_SCHEDULE_MINUTE, minute)
-                .putBoolean(KEY_AUTO_VOICE, config.autoVoiceGreeting)
-                .putBoolean(KEY_ALSO_DIAL_SIM, config.alsoDialPhoneNumber)
-                .putString(KEY_VOICE_ID, config.selectedVoice.voiceId)
-                .commit()
+            prefs.edit {
+                putBoolean(KEY_MONDAY_ENABLED, config.autoCallMondayEnabled)
+                putString(KEY_ENABLED_DAYS, serializedDays)
+                putInt(KEY_SCHEDULE_HOUR, hour)
+                putInt(KEY_SCHEDULE_MINUTE, minute)
+                putBoolean(KEY_AUTO_VOICE, config.autoVoiceGreeting)
+                putBoolean(KEY_ALSO_DIAL_SIM, config.alsoDialPhoneNumber)
+                putString(KEY_VOICE_ID, config.selectedVoice.voiceId)
+            }
             val payload = JSONObject().apply {
                 put(KEY_MONDAY_ENABLED, config.autoCallMondayEnabled)
                 put(KEY_ENABLED_DAYS, serializedDays)
@@ -150,7 +151,7 @@ class AiCallCenterPrefsStore(context: Context) {
 
     fun setLastRunMondayKey(key: String) {
         synchronized(storeLock) {
-            prefs.edit().putString(KEY_LAST_RUN_MONDAY, key).commit()
+            prefs.edit { putString(KEY_LAST_RUN_MONDAY, key) }
         }
     }
 
@@ -160,16 +161,16 @@ class AiCallCenterPrefsStore(context: Context) {
 
     fun setPendingAutoStartMondayKey(key: String) {
         synchronized(storeLock) {
-            prefs.edit().putString(KEY_PENDING_AUTO_START_MONDAY, key).commit()
+            prefs.edit { putString(KEY_PENDING_AUTO_START_MONDAY, key) }
         }
     }
 
     fun clearRunMarkersForUpdatedSchedule() {
         synchronized(storeLock) {
-            prefs.edit()
-                .putString(KEY_LAST_RUN_MONDAY, "")
-                .putString(KEY_PENDING_AUTO_START_MONDAY, "")
-                .commit()
+            prefs.edit {
+                putString(KEY_LAST_RUN_MONDAY, "")
+                putString(KEY_PENDING_AUTO_START_MONDAY, "")
+            }
         }
     }
 
@@ -207,10 +208,10 @@ class AiCallCenterPrefsStore(context: Context) {
                     storedCycle = obj.optString(KEY_RECORDS_CYCLE, "")
                     raw = obj.optString(KEY_RECORDS_JSON, "")
                     if (storedCycle.isNotBlank()) {
-                        prefs.edit()
-                            .putString(KEY_RECORDS_CYCLE, storedCycle)
-                            .putString(KEY_RECORDS_JSON, raw)
-                            .commit()
+                        prefs.edit {
+                            putString(KEY_RECORDS_CYCLE, storedCycle)
+                            putString(KEY_RECORDS_JSON, raw)
+                        }
                     }
                 }
             }
@@ -273,10 +274,10 @@ class AiCallCenterPrefsStore(context: Context) {
             )
         }
         val recordsJson = array.toString()
-        prefs.edit()
-            .putString(KEY_RECORDS_CYCLE, cycleKey)
-            .putString(KEY_RECORDS_JSON, recordsJson)
-            .commit()
+        prefs.edit {
+            putString(KEY_RECORDS_CYCLE, cycleKey)
+            putString(KEY_RECORDS_JSON, recordsJson)
+        }
         val vaultPayload = JSONObject().apply {
             put(KEY_RECORDS_CYCLE, cycleKey)
             put(KEY_RECORDS_JSON, recordsJson)

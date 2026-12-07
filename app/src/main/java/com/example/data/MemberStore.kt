@@ -30,7 +30,12 @@ class MemberStore(context: Context) {
     }
 
     private fun loadAllLocked(): List<Member> {
+        val dirPath = appContext.filesDir.absolutePath
         val rawFromPrefs = if (prefs.contains(KEY_MEMBERS)) prefs.getString(KEY_MEMBERS, null) else null
+        if (cachedDirPath == dirPath && rawFromPrefs != null && rawFromPrefs == cachedRawPrefsJson) {
+            cachedMembers?.let { return it }
+        }
+
         val parsedFromPrefs = rawFromPrefs?.let { parseMembersJson(it) }
         val prefsRevision = prefs.getLong(KEY_MEMBERS_UPDATED_AT, 0L)
 
@@ -47,6 +52,7 @@ class MemberStore(context: Context) {
                     putString(KEY_MEMBERS, rawFromVault)
                     putLong(KEY_MEMBERS_UPDATED_AT, vaultRevision)
                 }
+                updateCacheLocked(dirPath, rawFromVault, parsedFromVault)
                 return parsedFromVault
             }
             if (prefsRevision > vaultRevision || (parsedFromPrefs.isNotEmpty() && parsedFromVault.isEmpty() && vaultRevision == 0L)) {
@@ -55,6 +61,7 @@ class MemberStore(context: Context) {
                     DurableLocalVault.putSection(appContext, VAULT_UPDATED_AT_SECTION, prefsRevision.toString())
                 }
             }
+            updateCacheLocked(dirPath, rawFromPrefs, parsedFromPrefs)
             return parsedFromPrefs
         }
 
@@ -65,6 +72,7 @@ class MemberStore(context: Context) {
                     DurableLocalVault.putSection(appContext, VAULT_UPDATED_AT_SECTION, prefsRevision.toString())
                 }
             }
+            updateCacheLocked(dirPath, rawFromPrefs, parsedFromPrefs)
             return parsedFromPrefs
         }
 
@@ -73,8 +81,10 @@ class MemberStore(context: Context) {
                 putString(KEY_MEMBERS, rawFromVault)
                 putLong(KEY_MEMBERS_UPDATED_AT, vaultRevision)
             }
+            updateCacheLocked(dirPath, rawFromVault, parsedFromVault)
             return parsedFromVault
         }
+        updateCacheLocked(dirPath, null, emptyList())
         return emptyList()
     }
 
@@ -139,8 +149,10 @@ class MemberStore(context: Context) {
     }
 
     private fun saveAllLocked(members: List<Member>): Boolean {
+        val dirPath = appContext.filesDir.absolutePath
+        val sortedMembers = members.sortedBy { it.createdAtMs }
         val array = JSONArray()
-        for (member in members) {
+        for (member in sortedMembers) {
             val obj = JSONObject().apply {
                 put("id", member.id)
                 put("name", member.name)
@@ -162,6 +174,11 @@ class MemberStore(context: Context) {
             array.put(obj)
         }
         val json = array.toString()
+        val existingPrefsJson = if (prefs.contains(KEY_MEMBERS)) prefs.getString(KEY_MEMBERS, null) else null
+        if (existingPrefsJson == json && cachedDirPath == dirPath && cachedRawPrefsJson == json) {
+            updateCacheLocked(dirPath, json, sortedMembers)
+            return true
+        }
         val prevPrefsRev = prefs.getLong(KEY_MEMBERS_UPDATED_AT, 0L)
         val prevVaultRev = DurableLocalVault.getSection(appContext, VAULT_UPDATED_AT_SECTION)
             ?.toLongOrNull() ?: 0L
@@ -172,7 +189,11 @@ class MemberStore(context: Context) {
             .commit()
         val vaultJsonOk = DurableLocalVault.putSection(appContext, VAULT_SECTION, json)
         val vaultRevOk = DurableLocalVault.putSection(appContext, VAULT_UPDATED_AT_SECTION, writeRevision.toString())
-        return prefsOk || (vaultJsonOk && vaultRevOk)
+        val ok = prefsOk || (vaultJsonOk && vaultRevOk)
+        if (ok) {
+            updateCacheLocked(dirPath, json, sortedMembers)
+        }
+        return ok
     }
 
     fun verifyMemberLogin(loginId: String, rawPassword: String): MemberLoginResult {
@@ -323,8 +344,17 @@ class MemberStore(context: Context) {
         return value.trim().replace(Regex("\\s+"), " ")
     }
 
+    private fun updateCacheLocked(dirPath: String, rawJson: String?, items: List<Member>) {
+        cachedDirPath = dirPath
+        cachedRawPrefsJson = rawJson
+        cachedMembers = items
+    }
+
     companion object {
         private val storeLock = Any()
+        private var cachedDirPath: String? = null
+        private var cachedRawPrefsJson: String? = null
+        private var cachedMembers: List<Member>? = null
         private const val MIN_CUSTOM_PASSWORD_LENGTH = 4
         private const val PREFS_NAME = "hisab_members_prefs"
         private const val KEY_MEMBERS = "members_json"

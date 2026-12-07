@@ -1,5 +1,7 @@
 package com.example.auth
 
+import android.accounts.Account
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -12,6 +14,8 @@ import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.NoCredentialException
 import com.example.data.CloudSyncPrefsStore
+import com.google.android.gms.auth.GoogleAuthUtil
+import com.google.android.gms.auth.UserRecoverableAuthException
 import com.google.android.gms.auth.api.signin.GoogleSignIn
 import com.google.android.gms.auth.api.signin.GoogleSignInOptions
 import com.google.android.gms.auth.api.signin.GoogleSignInStatusCodes
@@ -33,6 +37,7 @@ import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
@@ -65,6 +70,7 @@ fun ensureFirebaseApp(context: Context): FirebaseApp? {
         .getOrNull()
 }
 
+@SuppressLint("DiscouragedApi")
 private fun resolveStringResource(context: Context, name: String): String? {
     val packages = listOfNotNull(
         context.packageName,
@@ -165,6 +171,22 @@ fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
     awaitClose { runCatching { removeAuthStateListener(listener) } }
 }
 
+private fun persistGoogleSessionMetadata(
+    context: Context,
+    auth: FirebaseAuth,
+    fallbackEmail: String = ""
+) {
+    val user = runCatching { auth.currentUser }.getOrNull()
+    val email = user?.email?.trim().orEmpty().ifBlank { fallbackEmail.trim() }
+    val name = user?.displayName?.trim().orEmpty()
+    val uid = user?.uid?.trim().orEmpty()
+    CloudSyncPrefsStore(context).saveSignedInGoogleAccount(
+        email = email,
+        displayName = name,
+        uid = uid
+    )
+}
+
 fun attemptAutoSignIn(
     context: Context,
     credentialManager: CredentialManager?,
@@ -177,12 +199,13 @@ fun attemptAutoSignIn(
         onUnauthenticated()
         return
     }
+    val prefsStore = CloudSyncPrefsStore(context)
     if (runCatching { auth.currentUser }.getOrNull() != null) {
-        CloudSyncPrefsStore(context).setExplicitGoogleSignOut(false)
+        persistGoogleSessionMetadata(context, auth)
         onAuthSuccess()
         return
     }
-    if (CloudSyncPrefsStore(context).isExplicitGoogleSignOut()) {
+    if (prefsStore.isExplicitGoogleSignOut()) {
         onUnauthenticated()
         return
     }
@@ -191,33 +214,98 @@ fun attemptAutoSignIn(
         onUnauthenticated()
         return
     }
+    val appContext = context.applicationContext ?: context
     val activityOrContext = context.findActivityOrNull() ?: context
     val activeCredentialManager = credentialManager
         ?: runCatching { CredentialManager.create(activityOrContext) }.getOrNull()
-    if (activeCredentialManager == null) {
-        onUnauthenticated()
-        return
-    }
 
     scope.launch {
         try {
-            val googleIdOption = GetGoogleIdOption.Builder()
-                .setFilterByAuthorizedAccounts(true)
-                .setServerClientId(clientId)
-                .setAutoSelectEnabled(true)
-                .build()
-            val request = GetCredentialRequest.Builder()
-                .addCredentialOption(googleIdOption)
-                .build()
-            val cred = activeCredentialManager.getCredential(activityOrContext, request).credential
-            if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
-                val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
-                auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).awaitGmsTask()
-                CloudSyncPrefsStore(context).setExplicitGoogleSignOut(false)
-                onAuthSuccess()
-            } else {
-                onUnauthenticated()
+            // Tier 1: Credential Manager silent restore (authorized accounts with auto-select)
+            if (activeCredentialManager != null) {
+                val cmResult = runCatching {
+                    val googleIdOption = GetGoogleIdOption.Builder()
+                        .setFilterByAuthorizedAccounts(true)
+                        .setServerClientId(clientId)
+                        .setAutoSelectEnabled(true)
+                        .build()
+                    val request = GetCredentialRequest.Builder()
+                        .addCredentialOption(googleIdOption)
+                        .build()
+                    val cred = activeCredentialManager.getCredential(activityOrContext, request).credential
+                    if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+                        val googleCred = GoogleIdTokenCredential.createFrom(cred.data)
+                        auth.signInWithCredential(GoogleAuthProvider.getCredential(googleCred.idToken, null)).awaitGmsTask()
+                        persistGoogleSessionMetadata(appContext, auth, googleCred.id)
+                        true
+                    } else {
+                        false
+                    }
+                }.onFailure { err ->
+                    if (err is CancellationException) throw err
+                    Log.d(AUTH_TAG, "CredentialManager silent auto-sign-in skipped: ${err.message}")
+                }.getOrDefault(false)
+                if (cmResult) {
+                    onAuthSuccess()
+                    return@launch
+                }
             }
+
+            // Tier 2: Legacy GoogleSignIn silentSignIn / cached account restore
+            val gmsRestored = runCatching {
+                val gso = buildLegacyGoogleSignInOptions(clientId)
+                val client = GoogleSignIn.getClient(appContext, gso)
+                val lastToken = GoogleSignIn.getLastSignedInAccount(appContext)
+                    ?.takeIf { !it.isExpired && !it.idToken.isNullOrBlank() }
+                val account = lastToken ?: client.silentSignIn().awaitGmsTask()
+                val token = account.idToken
+                if (!token.isNullOrBlank()) {
+                    auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).awaitGmsTask()
+                    persistGoogleSessionMetadata(appContext, auth, account.email.orEmpty())
+                    true
+                } else {
+                    false
+                }
+            }.onFailure { err ->
+                if (err is CancellationException) throw err
+                Log.d(AUTH_TAG, "GoogleSignIn silentSignIn skipped: ${err.message}")
+            }.getOrDefault(false)
+            if (gmsRestored) {
+                onAuthSuccess()
+                return@launch
+            }
+
+            // Tier 3: Silent ID token minting via previously signed-in Google email stored in durable vault
+            val savedEmail = prefsStore.getSavedGoogleEmail()
+            if (savedEmail.isNotBlank()) {
+                val emailTokenRestored = runCatching {
+                    val idToken = withContext(Dispatchers.IO) {
+                        GoogleAuthUtil.getToken(
+                            appContext,
+                            Account(savedEmail, "com.google"),
+                            "audience:server:client_id:$clientId"
+                        )
+                    }
+                    if (idToken.isNotBlank()) {
+                        auth.signInWithCredential(GoogleAuthProvider.getCredential(idToken, null)).awaitGmsTask()
+                        persistGoogleSessionMetadata(appContext, auth, savedEmail)
+                        true
+                    } else {
+                        false
+                    }
+                }.onFailure { err ->
+                    if (err is CancellationException) throw err
+                    if (err !is UserRecoverableAuthException) {
+                        Log.d(AUTH_TAG, "Saved-account silent token restore skipped: ${err.message}")
+                    }
+                }.getOrDefault(false)
+                if (emailTokenRestored) {
+                    onAuthSuccess()
+                    return@launch
+                }
+            }
+
+            onUnauthenticated()
         } catch (ce: CancellationException) {
             throw ce
         } catch (t: Throwable) {
@@ -264,9 +352,9 @@ fun onGoogleSignInClicked(
                     .build()
                 val cred = activeCredentialManager.getCredential(activityOrContext, request).credential
                 if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
-                    val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
-                    auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).awaitGmsTask()
-                    CloudSyncPrefsStore(context).setExplicitGoogleSignOut(false)
+                    val googleCred = GoogleIdTokenCredential.createFrom(cred.data)
+                    auth.signInWithCredential(GoogleAuthProvider.getCredential(googleCred.idToken, null)).awaitGmsTask()
+                    persistGoogleSessionMetadata(context, auth, googleCred.id)
                     onAuthSuccess()
                     return@launch
                 }
@@ -292,9 +380,9 @@ fun onGoogleSignInClicked(
                     .build()
                 val cred = activeCredentialManager.getCredential(activityOrContext, fallbackRequest).credential
                 if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
-                    val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
-                    auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).awaitGmsTask()
-                    CloudSyncPrefsStore(context).setExplicitGoogleSignOut(false)
+                    val googleCred = GoogleIdTokenCredential.createFrom(cred.data)
+                    auth.signInWithCredential(GoogleAuthProvider.getCredential(googleCred.idToken, null)).awaitGmsTask()
+                    persistGoogleSessionMetadata(context, auth, googleCred.id)
                     onAuthSuccess()
                     return@launch
                 }
@@ -377,7 +465,7 @@ fun handleLegacyGoogleSignInResult(
                 return@launch
             }
             auth.signInWithCredential(GoogleAuthProvider.getCredential(idToken, null)).awaitGmsTask()
-            CloudSyncPrefsStore(context).setExplicitGoogleSignOut(false)
+            persistGoogleSessionMetadata(context, auth, account.email.orEmpty())
             onAuthSuccess()
         } catch (ce: CancellationException) {
             throw ce
@@ -417,28 +505,22 @@ fun switchGoogleCloudAccount(
     onAuthCancelled: () -> Unit = {},
     onLaunchLegacyFallback: ((Intent) -> Unit)? = null
 ) {
-    scope.launch {
-        withContext(NonCancellable) {
-            runCatching { onBeforeSignOut() }
-            runCatching { credentialManager?.clearCredentialState(ClearCredentialStateRequest()) }
-            runCatching {
-                val clientId = resolveDefaultWebClientId(context)
-                if (!clientId.isNullOrBlank()) {
-                    GoogleSignIn.getClient(context, buildLegacyGoogleSignInOptions(clientId)).signOut().awaitGmsTask()
-                }
+    val previousUid = runCatching { safeFirebaseAuth(context)?.currentUser?.uid }.getOrNull()
+    onGoogleSignInClicked(
+        context = context,
+        credentialManager = credentialManager,
+        onAuthSuccess = {
+            val newUid = runCatching { safeFirebaseAuth(context)?.currentUser?.uid }.getOrNull()
+            if (!previousUid.isNullOrBlank() && previousUid != newUid) {
+                runCatching { onBeforeSignOut() }
             }
-            runCatching { safeFirebaseAuth(context)?.signOut() }
-        }
-        onGoogleSignInClicked(
-            context = context,
-            credentialManager = credentialManager,
-            onAuthSuccess = onAuthSuccess,
-            onAuthError = onAuthError,
-            scope = scope,
-            onAuthCancelled = onAuthCancelled,
-            onLaunchLegacyFallback = onLaunchLegacyFallback
-        )
-    }
+            onAuthSuccess()
+        },
+        onAuthError = onAuthError,
+        scope = scope,
+        onAuthCancelled = onAuthCancelled,
+        onLaunchLegacyFallback = onLaunchLegacyFallback
+    )
 }
 
 fun signOutFromGoogleCloud(
@@ -448,7 +530,7 @@ fun signOutFromGoogleCloud(
     onBeforeSignOut: () -> Unit = {},
     onSignOutComplete: () -> Unit = {}
 ) {
-    context?.let { CloudSyncPrefsStore(it).setExplicitGoogleSignOut(true) }
+    context?.let { CloudSyncPrefsStore(it).markExplicitGoogleSignOut() }
     scope.launch {
         withContext(NonCancellable) {
             try {

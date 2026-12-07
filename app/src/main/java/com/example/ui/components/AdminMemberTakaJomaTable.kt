@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -68,6 +70,7 @@ import com.example.ui.theme.IncomeEmerald
 import com.example.ui.theme.IncomeSurface
 import com.example.ui.theme.NagadAccent
 import com.example.ui.theme.NagadSurface
+import com.example.ui.theme.NeonCyan
 
 private enum class TakaJomaStatusFilter {
     ALL,
@@ -132,9 +135,16 @@ fun AdminMemberTakaJomaTableCard(
         maxWidth: Dp
     ): Dp {
         val headerPx = textMeasurer.measure(header, style = tableHeaderStyle).size.width
-        val maxValPx = values.maxOfOrNull { value ->
-            textMeasurer.measure(value.ifBlank { "-" }, style = tableBodyStyle).size.width
-        } ?: 0
+        val sampled = values.asSequence()
+            .map { it.ifBlank { "-" } }
+            .distinct()
+            .sortedByDescending { it.length }
+            .take(15)
+        var maxValPx = 0
+        for (value in sampled) {
+            val w = textMeasurer.measure(value, style = tableBodyStyle).size.width
+            if (w > maxValPx) maxValPx = w
+        }
         val widestDp = with(density) { maxOf(headerPx, maxValPx).toDp() } + 14.dp
         return widestDp.coerceIn(minWidth, maxWidth)
     }
@@ -322,6 +332,244 @@ fun AdminMemberTakaJomaTableCard(
                     val resolvedAreaW = areaColW + (extraWidth * 0.20f)
                     val resolvedMethodW = methodColW + (extraWidth * 0.25f)
                     val resolvedTakaW = takaColW + (extraWidth * 0.25f)
+                    val totalTableW = submitColW + slColW + codeColW + resolvedNameW + desigColW +
+                        resolvedAreaW + depotColW + resolvedMethodW + resolvedTakaW + statusColW + 9.dp
+                    val headerRowH = 38.dp
+                    val dataRowH = 44.dp
+
+                    val renderDepositRow: @Composable (Int, MemberTakaJoma, Boolean) -> Unit = { index, entry, drawDivider ->
+                        val sl = index + 1
+                        val status = entry.resolvedStatus
+                        val rowBg = when {
+                            status == TakaJomaStatus.PENDING -> NagadAccent.copy(alpha = 0.14f)
+                            index % 2 == 0 -> Color.White.copy(alpha = 0.04f)
+                            else -> Color.White.copy(alpha = 0.08f)
+                        }
+                        val methodLabel = entry.bankName.substringBefore(" (").ifBlank { "-" }
+
+                        Row(
+                            modifier = Modifier
+                                .width(totalTableW)
+                                .height(dataRowH)
+                                .background(rowBg)
+                                .clickable { previewItem = sl to entry }
+                                .testTag("admin_member_taka_joma_row_${entry.id}"),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            // Submit date
+                            Box(
+                                modifier = Modifier
+                                    .width(submitColW)
+                                    .fillMaxHeight()
+                                    .padding(horizontal = 4.dp, vertical = 4.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(
+                                        text = formatAdminShortDate(entry.date),
+                                        style = tableBodyStyle.copy(
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Medium
+                                        ),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "Deposit",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                                        color = IncomeEmerald,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                            AdminTableVerticalBorder(borderColor)
+
+                            // SL
+                            Box(
+                                modifier = Modifier
+                                    .width(slColW)
+                                    .fillMaxHeight()
+                                    .padding(horizontal = 4.dp, vertical = 4.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = sl.toString().padStart(2, '0'),
+                                    style = tableBodyStyle.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                            AdminTableVerticalBorder(borderColor)
+
+                            // Code
+                            Box(
+                                modifier = Modifier
+                                    .width(codeColW)
+                                    .fillMaxHeight()
+                                    .padding(horizontal = 5.dp, vertical = 4.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = entry.code.ifBlank { "-" },
+                                    style = tableBodyStyle,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            AdminTableVerticalBorder(borderColor)
+
+                            // Name
+                            Box(
+                                modifier = Modifier
+                                    .width(resolvedNameW)
+                                    .fillMaxHeight()
+                                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                                contentAlignment = Alignment.CenterStart
+                            ) {
+                                Text(
+                                    text = entry.name,
+                                    style = tableBodyStyle.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            AdminTableVerticalBorder(borderColor)
+
+                            // Desig:
+                            Box(
+                                modifier = Modifier
+                                    .width(desigColW)
+                                    .fillMaxHeight()
+                                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                                contentAlignment = Alignment.CenterStart
+                            ) {
+                                Text(
+                                    text = entry.designation.ifBlank { "-" },
+                                    style = tableBodyStyle,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            AdminTableVerticalBorder(borderColor)
+
+                            // Area
+                            Box(
+                                modifier = Modifier
+                                    .width(resolvedAreaW)
+                                    .fillMaxHeight()
+                                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                                contentAlignment = Alignment.CenterStart
+                            ) {
+                                Text(
+                                    text = entry.area.ifBlank { "-" },
+                                    style = tableBodyStyle,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            AdminTableVerticalBorder(borderColor)
+
+                            // Depot
+                            Box(
+                                modifier = Modifier
+                                    .width(depotColW)
+                                    .fillMaxHeight()
+                                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                                contentAlignment = Alignment.CenterStart
+                            ) {
+                                Text(
+                                    text = entry.depot.ifBlank { "-" },
+                                    style = tableBodyStyle,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            AdminTableVerticalBorder(borderColor)
+
+                            // Payment method (Cash / Nagad / bKash / Bank)
+                            Box(
+                                modifier = Modifier
+                                    .width(resolvedMethodW)
+                                    .fillMaxHeight()
+                                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                                contentAlignment = Alignment.CenterStart
+                            ) {
+                                Text(
+                                    text = methodLabel,
+                                    style = tableBodyStyle.copy(fontWeight = FontWeight.Medium),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            AdminTableVerticalBorder(borderColor)
+
+                            // Taka
+                            Box(
+                                modifier = Modifier
+                                    .width(resolvedTakaW)
+                                    .fillMaxHeight()
+                                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                                contentAlignment = Alignment.CenterEnd
+                            ) {
+                                Text(
+                                    text = BanglaFormatters.formatBdt(entry.amount),
+                                    style = tableBodyStyle.copy(fontWeight = FontWeight.Bold),
+                                    color = when (status) {
+                                        TakaJomaStatus.APPROVED -> IncomeEmerald
+                                        TakaJomaStatus.PENDING -> NagadAccent
+                                        TakaJomaStatus.REJECTED -> ExpenseCrimson
+                                    },
+                                    textAlign = TextAlign.End,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            AdminTableVerticalBorder(borderColor)
+
+                            // Status & Quick Approve
+                            Box(
+                                modifier = Modifier
+                                    .width(statusColW)
+                                    .fillMaxHeight()
+                                    .padding(horizontal = 4.dp, vertical = 4.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (status == TakaJomaStatus.PENDING && onApproveSubmission != null) {
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = IncomeEmerald,
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable { onApproveSubmission(entry) }
+                                            .testTag("approve_taka_joma_${entry.id}")
+                                    ) {
+                                        Text(
+                                            text = "Approve",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White,
+                                            maxLines = 1,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                                        )
+                                    }
+                                } else {
+                                    TakaJomaStatusPill(status = status)
+                                }
+                            }
+                        }
+
+                        if (drawDivider) {
+                            HorizontalDivider(modifier = Modifier.width(totalTableW), thickness = 1.dp, color = borderColor)
+                        }
+                    }
 
                     Box(
                         modifier = Modifier
@@ -334,8 +582,9 @@ fun AdminMemberTakaJomaTableCard(
                             // Header row matching form headers + Status
                             Row(
                                 modifier = Modifier
-                                    .height(IntrinsicSize.Min)
-                                    .background(MaterialTheme.colorScheme.primaryContainer)
+                                    .width(totalTableW)
+                                    .height(headerRowH)
+                                    .background(NeonCyan.copy(alpha = 0.14f))
                                     .testTag("admin_member_taka_joma_table_header"),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -360,238 +609,24 @@ fun AdminMemberTakaJomaTableCard(
                                 AdminTableHeaderCell("Status", statusColW, tableHeaderStyle, TextAlign.Center)
                             }
 
-                            HorizontalDivider(thickness = 1.dp, color = borderColor)
+                            HorizontalDivider(modifier = Modifier.width(totalTableW), thickness = 1.dp, color = borderColor)
 
-                            visibleSubmissions.forEachIndexed { index, entry ->
-                                val sl = index + 1
-                                val status = entry.resolvedStatus
-                                val rowBg = when {
-                                    status == TakaJomaStatus.PENDING -> NagadSurface.copy(alpha = 0.35f)
-                                    index % 2 == 0 -> MaterialTheme.colorScheme.surface
-                                    else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
-                                }
-                                val methodLabel = entry.bankName.substringBefore(" (").ifBlank { "-" }
-
-                                Row(
+                            if (visibleSubmissions.size > 15) {
+                                LazyColumn(
                                     modifier = Modifier
-                                        .height(IntrinsicSize.Min)
-                                        .background(rowBg)
-                                        .clickable { previewItem = sl to entry }
-                                        .testTag("admin_member_taka_joma_row_${entry.id}"),
-                                    verticalAlignment = Alignment.CenterVertically
+                                        .width(totalTableW)
+                                        .height(420.dp)
                                 ) {
-                                    // Submit date
-                                    Box(
-                                        modifier = Modifier
-                                            .width(submitColW)
-                                            .fillMaxHeight()
-                                            .padding(horizontal = 4.dp, vertical = 5.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                            Text(
-                                                text = formatAdminShortDate(entry.date),
-                                                style = tableBodyStyle.copy(
-                                                    fontSize = 12.sp,
-                                                    fontWeight = FontWeight.Medium
-                                                ),
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Text(
-                                                text = "Deposit",
-                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
-                                                color = IncomeEmerald,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                        }
-                                    }
-                                    AdminTableVerticalBorder(borderColor)
-
-                                    // SL
-                                    Box(
-                                        modifier = Modifier
-                                            .width(slColW)
-                                            .fillMaxHeight()
-                                            .padding(horizontal = 4.dp, vertical = 5.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = sl.toString().padStart(2, '0'),
-                                            style = tableBodyStyle.copy(fontWeight = FontWeight.Bold),
-                                            color = MaterialTheme.colorScheme.primary,
-                                            textAlign = TextAlign.Center
-                                        )
-                                    }
-                                    AdminTableVerticalBorder(borderColor)
-
-                                    // Code
-                                    Box(
-                                        modifier = Modifier
-                                            .width(codeColW)
-                                            .fillMaxHeight()
-                                            .padding(horizontal = 5.dp, vertical = 5.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = entry.code.ifBlank { "-" },
-                                            style = tableBodyStyle,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    AdminTableVerticalBorder(borderColor)
-
-                                    // Name
-                                    Box(
-                                        modifier = Modifier
-                                            .width(resolvedNameW)
-                                            .fillMaxHeight()
-                                            .padding(horizontal = 6.dp, vertical = 5.dp),
-                                        contentAlignment = Alignment.CenterStart
-                                    ) {
-                                        Text(
-                                            text = entry.name,
-                                            style = tableBodyStyle.copy(fontWeight = FontWeight.SemiBold),
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    AdminTableVerticalBorder(borderColor)
-
-                                    // Desig:
-                                    Box(
-                                        modifier = Modifier
-                                            .width(desigColW)
-                                            .fillMaxHeight()
-                                            .padding(horizontal = 6.dp, vertical = 5.dp),
-                                        contentAlignment = Alignment.CenterStart
-                                    ) {
-                                        Text(
-                                            text = entry.designation.ifBlank { "-" },
-                                            style = tableBodyStyle,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    AdminTableVerticalBorder(borderColor)
-
-                                    // Area
-                                    Box(
-                                        modifier = Modifier
-                                            .width(resolvedAreaW)
-                                            .fillMaxHeight()
-                                            .padding(horizontal = 6.dp, vertical = 5.dp),
-                                        contentAlignment = Alignment.CenterStart
-                                    ) {
-                                        Text(
-                                            text = entry.area.ifBlank { "-" },
-                                            style = tableBodyStyle,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    AdminTableVerticalBorder(borderColor)
-
-                                    // Depot
-                                    Box(
-                                        modifier = Modifier
-                                            .width(depotColW)
-                                            .fillMaxHeight()
-                                            .padding(horizontal = 6.dp, vertical = 5.dp),
-                                        contentAlignment = Alignment.CenterStart
-                                    ) {
-                                        Text(
-                                            text = entry.depot.ifBlank { "-" },
-                                            style = tableBodyStyle,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    AdminTableVerticalBorder(borderColor)
-
-                                    // Payment method (Cash / Nagad / bKash / Bank)
-                                    Box(
-                                        modifier = Modifier
-                                            .width(resolvedMethodW)
-                                            .fillMaxHeight()
-                                            .padding(horizontal = 6.dp, vertical = 5.dp),
-                                        contentAlignment = Alignment.CenterStart
-                                    ) {
-                                        Text(
-                                            text = methodLabel,
-                                            style = tableBodyStyle.copy(fontWeight = FontWeight.Medium),
-                                            color = MaterialTheme.colorScheme.primary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    AdminTableVerticalBorder(borderColor)
-
-                                    // Taka
-                                    Box(
-                                        modifier = Modifier
-                                            .width(resolvedTakaW)
-                                            .fillMaxHeight()
-                                            .padding(horizontal = 6.dp, vertical = 5.dp),
-                                        contentAlignment = Alignment.CenterEnd
-                                    ) {
-                                        Text(
-                                            text = BanglaFormatters.formatBdt(entry.amount),
-                                            style = tableBodyStyle.copy(fontWeight = FontWeight.Bold),
-                                            color = when (status) {
-                                                TakaJomaStatus.APPROVED -> IncomeEmerald
-                                                TakaJomaStatus.PENDING -> NagadAccent
-                                                TakaJomaStatus.REJECTED -> ExpenseCrimson
-                                            },
-                                            textAlign = TextAlign.End,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    AdminTableVerticalBorder(borderColor)
-
-                                    // Status & Quick Approve
-                                    Box(
-                                        modifier = Modifier
-                                            .width(statusColW)
-                                            .fillMaxHeight()
-                                            .padding(horizontal = 4.dp, vertical = 6.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        if (status == TakaJomaStatus.PENDING && onApproveSubmission != null) {
-                                            Surface(
-                                                shape = RoundedCornerShape(8.dp),
-                                                color = IncomeEmerald,
-                                                modifier = Modifier
-                                                    .minimumInteractiveComponentSize()
-                                                    .clip(RoundedCornerShape(8.dp))
-                                                    .clickable { onApproveSubmission(entry) }
-                                                    .testTag("approve_taka_joma_${entry.id}")
-                                            ) {
-                                                Text(
-                                                    text = "Approve",
-                                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = Color.White,
-                                                    maxLines = 1,
-                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
-                                                )
-                                            }
-                                        } else {
-                                            TakaJomaStatusPill(status = status)
-                                        }
+                                    itemsIndexed(
+                                        items = visibleSubmissions,
+                                        key = { _, e -> e.id }
+                                    ) { index, entry ->
+                                        renderDepositRow(index, entry, index < visibleSubmissions.lastIndex)
                                     }
                                 }
-
-                                if (index < visibleSubmissions.lastIndex) {
-                                    HorizontalDivider(thickness = 1.dp, color = borderColor)
+                            } else {
+                                visibleSubmissions.forEachIndexed { index, entry ->
+                                    renderDepositRow(index, entry, index < visibleSubmissions.lastIndex)
                                 }
                             }
                         }

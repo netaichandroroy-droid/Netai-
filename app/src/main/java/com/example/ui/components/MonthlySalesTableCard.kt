@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -48,6 +50,7 @@ import com.example.model.BanglaFormatters
 import com.example.model.MonthlySalesRecord
 import com.example.ui.theme.IncomeEmerald
 import com.example.ui.theme.IncomeSurface
+import com.example.ui.theme.NeonCyan
 
 @Composable
 fun MonthlySalesTableCard(
@@ -86,9 +89,16 @@ fun MonthlySalesTableCard(
         maxWidth: Dp
     ): Dp {
         val headerPx = textMeasurer.measure(header, style = tableHeaderStyle).size.width
-        val maxValPx = values.maxOfOrNull { value ->
-            textMeasurer.measure(value.ifBlank { "-" }, style = tableBodyStyle).size.width
-        } ?: 0
+        val sampled = values.asSequence()
+            .map { it.ifBlank { "-" } }
+            .distinct()
+            .sortedByDescending { it.length }
+            .take(15)
+        var maxValPx = 0
+        for (value in sampled) {
+            val w = textMeasurer.measure(value, style = tableBodyStyle).size.width
+            if (w > maxValPx) maxValPx = w
+        }
         val widestDp = with(density) { maxOf(headerPx, maxValPx).toDp() } + 14.dp
         return widestDp.coerceIn(minWidth, maxWidth)
     }
@@ -220,6 +230,121 @@ fun MonthlySalesTableCard(
                     val resolvedNameW = nameColW + (extraWidth * 0.36f)
                     val resolvedTpSalesW = tpSalesColW + (extraWidth * 0.25f)
                     val resolvedTpVatW = tpVatColW + (extraWidth * 0.25f)
+                    val totalTableW = resolvedCodeW + resolvedNameW + resolvedTpSalesW + resolvedTpVatW + 3.dp
+                    val headerRowH = 38.dp
+                    val dataRowH = 38.dp
+
+                    val renderSalesRow: @Composable (Int, MonthlySalesRecord) -> Unit = { index, record ->
+                        val isMine = isMatchingMember(
+                            record = record,
+                            memberCode = highlightedMemberCode,
+                            memberName = highlightedMemberName
+                        )
+                        val rowBg = when {
+                            isMine -> NeonCyan.copy(alpha = 0.18f)
+                            index % 2 == 0 -> Color.White.copy(alpha = 0.04f)
+                            else -> Color.White.copy(alpha = 0.08f)
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .width(totalTableW)
+                                .height(dataRowH)
+                                .background(rowBg)
+                                .then(
+                                    if (onRowClick != null) {
+                                        Modifier.clickable { onRowClick(record) }
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                                .testTag("monthly_sales_row_${record.id}"),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            // code
+                            Box(
+                                modifier = Modifier
+                                    .width(resolvedCodeW)
+                                    .fillMaxHeight()
+                                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = record.code.ifBlank { "-" },
+                                    style = tableBodyStyle.copy(
+                                        fontWeight = if (isMine) FontWeight.Bold else FontWeight.Medium
+                                    ),
+                                    color = if (isMine) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            SalesTableVerticalBorder(borderColor)
+
+                            // name
+                            Box(
+                                modifier = Modifier
+                                    .width(resolvedNameW)
+                                    .fillMaxHeight()
+                                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                                contentAlignment = Alignment.CenterStart
+                            ) {
+                                Text(
+                                    text = record.name,
+                                    style = tableBodyStyle.copy(
+                                        fontWeight = if (isMine) FontWeight.Bold else FontWeight.SemiBold
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            SalesTableVerticalBorder(borderColor)
+
+                            // TP sales
+                            Box(
+                                modifier = Modifier
+                                    .width(resolvedTpSalesW)
+                                    .fillMaxHeight()
+                                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                                contentAlignment = Alignment.CenterEnd
+                            ) {
+                                Text(
+                                    text = BanglaFormatters.formatBdt(record.tpSales),
+                                    style = tableBodyStyle.copy(fontWeight = FontWeight.Medium),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    textAlign = TextAlign.End,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            SalesTableVerticalBorder(borderColor)
+
+                            // TP+Vat
+                            Box(
+                                modifier = Modifier
+                                    .width(resolvedTpVatW)
+                                    .fillMaxHeight()
+                                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                                contentAlignment = Alignment.CenterEnd
+                            ) {
+                                Text(
+                                    text = BanglaFormatters.formatBdt(record.tpPlusVat),
+                                    style = tableBodyStyle.copy(fontWeight = FontWeight.Bold),
+                                    color = IncomeEmerald,
+                                    textAlign = TextAlign.End,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        HorizontalDivider(modifier = Modifier.width(totalTableW), thickness = 1.dp, color = borderColor)
+                    }
 
                     Box(
                         modifier = Modifier
@@ -232,8 +357,9 @@ fun MonthlySalesTableCard(
                             // Header row with requested columns: code, name, TP sales, TP+Vat
                             Row(
                                 modifier = Modifier
-                                    .height(IntrinsicSize.Min)
-                                    .background(MaterialTheme.colorScheme.primaryContainer)
+                                    .width(totalTableW)
+                                    .height(headerRowH)
+                                    .background(NeonCyan.copy(alpha = 0.14f))
                                     .testTag("monthly_sales_table_header"),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -246,124 +372,33 @@ fun MonthlySalesTableCard(
                                 SalesTableHeaderCell("TP+VAT sales", resolvedTpVatW, tableHeaderStyle, TextAlign.End)
                             }
 
-                            HorizontalDivider(thickness = 1.dp, color = borderColor)
+                            HorizontalDivider(modifier = Modifier.width(totalTableW), thickness = 1.dp, color = borderColor)
 
-                            records.forEachIndexed { index, record ->
-                                val isMine = isMatchingMember(
-                                    record = record,
-                                    memberCode = highlightedMemberCode,
-                                    memberName = highlightedMemberName
-                                )
-                                val rowBg = when {
-                                    isMine -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.32f)
-                                    index % 2 == 0 -> MaterialTheme.colorScheme.surface
-                                    else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
-                                }
-
-                                Row(
+                            if (records.size > 15) {
+                                LazyColumn(
                                     modifier = Modifier
-                                        .height(IntrinsicSize.Min)
-                                        .background(rowBg)
-                                        .then(
-                                            if (onRowClick != null) {
-                                                Modifier.clickable { onRowClick(record) }
-                                            } else {
-                                                Modifier
-                                            }
-                                        )
-                                        .testTag("monthly_sales_row_${record.id}"),
-                                    verticalAlignment = Alignment.CenterVertically
+                                        .width(totalTableW)
+                                        .height(420.dp)
                                 ) {
-                                    // code
-                                    Box(
-                                        modifier = Modifier
-                                            .width(resolvedCodeW)
-                                            .fillMaxHeight()
-                                            .padding(horizontal = 6.dp, vertical = 5.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = record.code.ifBlank { "-" },
-                                            style = tableBodyStyle.copy(
-                                                fontWeight = if (isMine) FontWeight.Bold else FontWeight.Medium
-                                            ),
-                                            color = if (isMine) {
-                                                MaterialTheme.colorScheme.primary
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurfaceVariant
-                                            },
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    SalesTableVerticalBorder(borderColor)
-
-                                    // name
-                                    Box(
-                                        modifier = Modifier
-                                            .width(resolvedNameW)
-                                            .fillMaxHeight()
-                                            .padding(horizontal = 6.dp, vertical = 5.dp),
-                                        contentAlignment = Alignment.CenterStart
-                                    ) {
-                                        Text(
-                                            text = record.name,
-                                            style = tableBodyStyle.copy(
-                                                fontWeight = if (isMine) FontWeight.Bold else FontWeight.SemiBold
-                                            ),
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    SalesTableVerticalBorder(borderColor)
-
-                                    // TP sales
-                                    Box(
-                                        modifier = Modifier
-                                            .width(resolvedTpSalesW)
-                                            .fillMaxHeight()
-                                            .padding(horizontal = 6.dp, vertical = 5.dp),
-                                        contentAlignment = Alignment.CenterEnd
-                                    ) {
-                                        Text(
-                                            text = BanglaFormatters.formatBdt(record.tpSales),
-                                            style = tableBodyStyle.copy(fontWeight = FontWeight.Medium),
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            textAlign = TextAlign.End,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    SalesTableVerticalBorder(borderColor)
-
-                                    // TP+Vat
-                                    Box(
-                                        modifier = Modifier
-                                            .width(resolvedTpVatW)
-                                            .fillMaxHeight()
-                                            .padding(horizontal = 6.dp, vertical = 5.dp),
-                                        contentAlignment = Alignment.CenterEnd
-                                    ) {
-                                        Text(
-                                            text = BanglaFormatters.formatBdt(record.tpPlusVat),
-                                            style = tableBodyStyle.copy(fontWeight = FontWeight.Bold),
-                                            color = IncomeEmerald,
-                                            textAlign = TextAlign.End,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
+                                    itemsIndexed(
+                                        items = records,
+                                        key = { _, rec -> rec.id }
+                                    ) { index, record ->
+                                        renderSalesRow(index, record)
                                     }
                                 }
-
-                                HorizontalDivider(thickness = 1.dp, color = borderColor)
+                            } else {
+                                records.forEachIndexed { index, record ->
+                                    renderSalesRow(index, record)
+                                }
                             }
 
                             // Footer total row
                             Row(
                                 modifier = Modifier
-                                    .height(IntrinsicSize.Min)
-                                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                                    .width(totalTableW)
+                                    .height(headerRowH)
+                                    .background(Color.White.copy(alpha = 0.10f)),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Box(

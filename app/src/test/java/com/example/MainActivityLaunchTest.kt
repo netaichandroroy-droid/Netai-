@@ -2,6 +2,8 @@ package com.example
 
 import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasTestTag
@@ -16,6 +18,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import com.example.auth.AppLockCredentialStore
 import com.example.auth.PasswordHasher
+import com.example.data.AiCallCenterPrefsStore
 import com.example.data.AppUpdatePrefsStore
 import com.example.data.LocalTransactionStore
 import com.example.data.MemberStore
@@ -70,7 +73,7 @@ class MainActivityLaunchTest {
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("app_login_id_input").assertIsDisplayed()
             val store = AppLockCredentialStore(context)
-            assertTrue(store.verifyCredentials("rafiqul", "rafiqul"))
+            assertTrue(store.verifyCredentials("rangpur", "rangpur"))
         }
     }
 
@@ -139,10 +142,12 @@ class MainActivityLaunchTest {
                 )
             )
         )
-        AppLockCredentialStore(context).login("rafiqul", "rafiqul")
+        AppLockCredentialStore(context).login("rangpur", "rangpur")
 
         ActivityScenario.launch(MainActivity::class.java).use {
             composeRule.waitForIdle()
+            composeRule.onNodeWithTag("nav_home").assertIsSelected()
+            composeRule.onNodeWithTag("nav_reports").assertIsNotSelected()
             composeRule.onNodeWithTag("firestore_net_balance_card").assertIsDisplayed()
             composeRule.onNodeWithTag("hero_balance_card").assertIsDisplayed()
             composeRule.onNodeWithText("Rafiqul Islam").assertIsDisplayed()
@@ -152,6 +157,8 @@ class MainActivityLaunchTest {
 
             composeRule.onNodeWithTag("nav_reports").performClick()
             composeRule.waitForIdle()
+            composeRule.onNodeWithTag("nav_reports").assertIsSelected()
+            composeRule.onNodeWithTag("nav_home").assertIsNotSelected()
             composeRule.onNodeWithTag("reports_nav_popup_menu").assertIsDisplayed()
             composeRule.onNodeWithTag("nav_report_popup_monthly").assertIsDisplayed()
             composeRule.onNodeWithTag("nav_report_popup_mpo_wise").assertIsDisplayed()
@@ -160,6 +167,7 @@ class MainActivityLaunchTest {
 
             composeRule.onNodeWithTag("nav_report_popup_mpo_wise").performClick()
             composeRule.waitForIdle()
+            composeRule.onNodeWithTag("nav_reports").assertIsSelected()
             composeRule.onNodeWithTag("report_full_page_card_mpo_wise").assertIsDisplayed()
             composeRule.onNodeWithTag("mpo_report_total_row").assertIsDisplayed()
 
@@ -221,8 +229,8 @@ class MainActivityLaunchTest {
 
     @Test
     fun `passwordHasher fallback produces identical PBKDF2 output to JCE`() {
-        val hash = PasswordHasher.hashPassword("rafiqul", minLength = 4)
-        assertTrue(PasswordHasher.verifyPassword("rafiqul", hash))
+        val hash = PasswordHasher.hashPassword("rangpur", minLength = 4)
+        assertTrue(PasswordHasher.verifyPassword("rangpur", hash))
 
         val method = PasswordHasher::class.java.getDeclaredMethod(
             "derivePbkdf2HmacSha256Fallback",
@@ -238,7 +246,7 @@ class MainActivityLaunchTest {
         val expected = decoder.decode(parts[3])
         val actual = method.invoke(
             PasswordHasher,
-            "rafiqul".toCharArray(),
+            "rangpur".toCharArray(),
             salt,
             parts[1].toInt(),
             expected.size
@@ -288,7 +296,7 @@ class MainActivityLaunchTest {
                 )
             )
         )
-        AppLockCredentialStore(context).login("rafiqul", "rafiqul")
+        AppLockCredentialStore(context).login("rangpur", "rangpur")
 
         ActivityScenario.launch(MainActivity::class.java).use {
             composeRule.waitForIdle()
@@ -298,9 +306,10 @@ class MainActivityLaunchTest {
             composeRule.onNodeWithTag("firestore_total_deposits_value").assertIsDisplayed()
             composeRule.onNodeWithTag("firestore_net_balance_status").assertIsDisplayed()
             composeRule.onNodeWithTag("hero_balance_card").assertIsDisplayed()
-            composeRule.onNodeWithTag("firestore_net_balance_amount").assertTextEquals("+৳ 1,000")
+            composeRule.onNodeWithTag("firestore_net_balance_amount").assertTextEquals("৳ 2,500")
             composeRule.onNodeWithTag("firestore_total_sales_value").assertTextEquals("৳ 2,500")
             composeRule.onNodeWithTag("firestore_total_deposits_value").assertTextEquals("৳ 3,500")
+            composeRule.onNodeWithText("All MPO TP+VAT").assertIsDisplayed()
             composeRule.onNodeWithText("Total Sales (TP+VAT)").assertIsDisplayed()
             composeRule.onNodeWithText("Sales & Dues")
                 .performScrollTo()
@@ -421,7 +430,10 @@ class MainActivityLaunchTest {
                 )
             )
         )
-        AppLockCredentialStore(context).login("rafiqul", "rafiqul")
+        AiCallCenterPrefsStore(context).setLastRunMondayKey(
+            AiCallCenterPrefsStore.currentCycleKey()
+        )
+        AppLockCredentialStore(context).login("rangpur", "rangpur")
 
         ActivityScenario.launch(MainActivity::class.java).use {
             composeRule.waitForIdle()
@@ -450,11 +462,52 @@ class MainActivityLaunchTest {
             composeRule.onNodeWithTag("ai_call_center_screen")
                 .performScrollToNode(hasTestTag("ai_call_queue_item_m_due_ui"))
             composeRule.onNodeWithTag("ai_call_queue_item_m_due_ui").assertIsDisplayed()
-            composeRule.onNodeWithText("Free AI Call").assertIsDisplayed()
+            composeRule.onNodeWithText("Free AI Call").performScrollTo().assertIsDisplayed()
             composeRule.onNodeWithText("Gemini", substring = true, ignoreCase = true).assertDoesNotExist()
             composeRule.onNodeWithText("Firebase", substring = true, ignoreCase = true).assertDoesNotExist()
             composeRule.onNodeWithText("Twilio", substring = true, ignoreCase = true).assertDoesNotExist()
             composeRule.onNodeWithText("OpenAI", substring = true, ignoreCase = true).assertDoesNotExist()
+        }
+    }
+
+    @Test
+    fun `website portal actions appear on login screen and admin settings`() {
+        ActivityScenario.launch(MainActivity::class.java).use {
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("app_login_mode_website")
+                .performScrollTo()
+                .assertIsDisplayed()
+                .performClick()
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithTag("website_portal_screen").assertIsDisplayed()
+            composeRule.onNodeWithTag("website_switch_mobile_button")
+                .assertIsDisplayed()
+                .performClick()
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithTag("app_login_website_button")
+                .performScrollTo()
+                .assertIsDisplayed()
+        }
+
+        AppLockCredentialStore(context).login("rangpur", "rangpur")
+        ActivityScenario.launch(MainActivity::class.java).use {
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("top_header_website_mode_button")
+                .assertIsDisplayed()
+                .performClick()
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithTag("website_portal_screen").assertIsDisplayed()
+            composeRule.onNodeWithTag("website_switch_mobile_button").performClick()
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithTag("nav_settings").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("settings_open_website_item")
+                .performScrollTo()
+                .assertIsDisplayed()
         }
     }
 }

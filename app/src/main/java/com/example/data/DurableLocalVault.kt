@@ -20,12 +20,25 @@ object DurableLocalVault {
     private const val KEY_SECTIONS = "sections"
 
     private val lock = Any()
+    private var cachedDirPath: String? = null
+    private var cachedRoot: JSONObject? = null
+
+    private fun getOrLoadRootLocked(appContext: Context): JSONObject? {
+        val dirPath = appContext.filesDir.absolutePath
+        if (cachedDirPath == dirPath && cachedRoot != null) {
+            return cachedRoot
+        }
+        val loaded = readVaultRootLocked(appContext)
+        cachedDirPath = dirPath
+        cachedRoot = loaded
+        return loaded
+    }
 
     fun getSection(context: Context, sectionKey: String): String? {
         if (sectionKey.isBlank()) return null
         val appContext = context.applicationContext
         synchronized(lock) {
-            val root = readVaultRootLocked(appContext) ?: return null
+            val root = getOrLoadRootLocked(appContext) ?: return null
             val sections = root.optJSONObject(KEY_SECTIONS) ?: return null
             if (!sections.has(sectionKey) || sections.isNull(sectionKey)) return null
             return runCatching { sections.getString(sectionKey) }.getOrNull()
@@ -40,12 +53,21 @@ object DurableLocalVault {
         if (sectionKey.isBlank()) return false
         val appContext = context.applicationContext
         synchronized(lock) {
-            val root = readVaultRootLocked(appContext) ?: JSONObject()
+            val dirPath = appContext.filesDir.absolutePath
+            val root = getOrLoadRootLocked(appContext) ?: JSONObject()
             val sections = root.optJSONObject(KEY_SECTIONS) ?: JSONObject()
+            if (sections.has(sectionKey) && !sections.isNull(sectionKey)) {
+                val existing = runCatching { sections.getString(sectionKey) }.getOrNull()
+                if (existing == rawValue) {
+                    return true
+                }
+            }
             sections.put(sectionKey, rawValue)
             root.put(KEY_VERSION, 1)
             root.put(KEY_UPDATED_AT_MS, System.currentTimeMillis())
             root.put(KEY_SECTIONS, sections)
+            cachedDirPath = dirPath
+            cachedRoot = root
             return writeVaultRootLocked(appContext, root)
         }
     }
@@ -54,13 +76,16 @@ object DurableLocalVault {
         if (sectionKey.isBlank()) return false
         val appContext = context.applicationContext
         synchronized(lock) {
-            val root = readVaultRootLocked(appContext) ?: return true
+            val dirPath = appContext.filesDir.absolutePath
+            val root = getOrLoadRootLocked(appContext) ?: return true
             val sections = root.optJSONObject(KEY_SECTIONS) ?: return true
             if (!sections.has(sectionKey)) return true
             sections.remove(sectionKey)
             root.put(KEY_VERSION, 1)
             root.put(KEY_UPDATED_AT_MS, System.currentTimeMillis())
             root.put(KEY_SECTIONS, sections)
+            cachedDirPath = dirPath
+            cachedRoot = root
             return writeVaultRootLocked(appContext, root)
         }
     }

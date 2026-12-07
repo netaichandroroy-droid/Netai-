@@ -10,8 +10,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -37,6 +40,7 @@ import com.example.model.TxType
 import com.example.ui.LocalHisabViewModel
 import com.example.ui.components.AdminMemberTakaJomaTableCard
 import com.example.ui.components.DepositsSalesNetBalanceCard
+import com.example.ui.components.GlassCardSurface
 import com.example.ui.components.GlossyInnerMetricTile
 import com.example.ui.components.HeroBalanceCard
 import com.example.ui.components.MemberSalesDuesCard
@@ -44,6 +48,7 @@ import com.example.ui.components.glossyMetallicSurface
 import com.example.ui.theme.ExpenseCrimson
 import com.example.ui.theme.ExpenseCrimsonDark
 import com.example.ui.theme.GlassTextPrimary
+import com.example.ui.theme.GlassTextSecondary
 import com.example.ui.theme.IncomeEmeraldDark
 import com.example.ui.theme.NagadAccent
 import com.example.ui.theme.NeonCyan
@@ -62,7 +67,8 @@ fun HomeScreen(
     onApproveMemberTakaJoma: (MemberTakaJoma) -> Unit = {},
     onRejectMemberTakaJoma: (MemberTakaJoma) -> Unit = {},
     onDeleteMemberTakaJoma: (MemberTakaJoma) -> Unit = {},
-    onOpenMemberTakaJoma: (() -> Unit)? = null
+    onOpenMemberTakaJoma: (() -> Unit)? = null,
+    isLoading: Boolean = false
 ) {
     val depositsSalesSummary = remember(members, monthlySales, memberTakaJomaList) {
         MemberSalesDuesCalculator.calculateDepositsSalesNetSummary(
@@ -124,13 +130,45 @@ fun HomeScreen(
                         } else {
                             ExpenseCrimson
                         },
-                        borderWidth = 1.6.dp,
+                        borderWidth = 1.4.dp,
                         isHero = true
                     )
                     .testTag("home_unified_card")
             ) {
                 CompositionLocalProvider(LocalContentColor provides GlassTextPrimary) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 10.dp, bottom = 6.dp)
+                    ) {
+                        if (isLoading || (cloudSyncState.isConnected && cloudSyncState.isSyncing)) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier
+                                        .size(16.dp)
+                                        .testTag("home_firebase_loading_indicator"),
+                                    strokeWidth = 2.dp,
+                                    color = NeonCyan
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Syncing cloud data...",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = GlassTextSecondary
+                                )
+                            }
+                            HorizontalDivider(
+                                thickness = 0.8.dp,
+                                color = Color.White.copy(alpha = 0.14f),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
+
                         DepositsSalesNetBalanceCard(
                             summary = depositsSalesSummary,
                             cloudSyncState = cloudSyncState,
@@ -138,11 +176,7 @@ fun HomeScreen(
                             embeddedInOuterCard = true
                         )
 
-                        HorizontalDivider(
-                            thickness = 0.8.dp,
-                            color = Color.White.copy(alpha = 0.14f),
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-                        )
+                        Spacer(modifier = Modifier.height(8.dp))
 
                         HeroBalanceCard(
                             balance = balance,
@@ -154,7 +188,7 @@ fun HomeScreen(
                         HorizontalDivider(
                             thickness = 0.8.dp,
                             color = Color.White.copy(alpha = 0.14f),
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                         )
 
                         // Today's BDT (৳) Income & Expense summary section

@@ -201,6 +201,25 @@ object GitHubReleaseParser {
         )
     }
 
+    private const val MIN_SHARED_KEYSTORE_BUILD = 28
+
+    fun isCompatibleNewerRelease(
+        currentVersionCode: Int,
+        currentVersionName: String,
+        remoteVersionCode: Int?,
+        remoteVersionName: String?
+    ): Boolean {
+        if (remoteVersionCode != null && remoteVersionCode < MIN_SHARED_KEYSTORE_BUILD) {
+            return false
+        }
+        return isNewerRelease(
+            currentVersionCode = currentVersionCode,
+            currentVersionName = currentVersionName,
+            remoteVersionCode = remoteVersionCode,
+            remoteVersionName = remoteVersionName
+        )
+    }
+
     fun isNewerRelease(
         currentVersionCode: Int,
         currentVersionName: String,
@@ -511,7 +530,7 @@ class AppAutoUpdateController(context: Context) {
             when (result) {
                 is GitHubCheckResult.Found -> {
                     val release = result.release
-                    val isNewer = GitHubReleaseParser.isNewerRelease(
+                    val isNewer = GitHubReleaseParser.isCompatibleNewerRelease(
                         currentVersionCode = installedCode,
                         currentVersionName = installedName,
                         remoteVersionCode = release.versionCode,

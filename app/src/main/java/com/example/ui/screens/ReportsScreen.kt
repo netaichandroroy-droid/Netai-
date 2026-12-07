@@ -37,6 +37,7 @@ import androidx.compose.material.icons.outlined.Storefront
 import androidx.compose.material.icons.outlined.SupervisorAccount
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -91,6 +92,7 @@ import com.example.ui.theme.BrandDeep
 import com.example.ui.theme.BrandPrimary
 import com.example.ui.theme.ExpenseCrimson
 import com.example.ui.theme.GlassTextPrimary
+import com.example.ui.theme.GlassTextSecondary
 import com.example.ui.theme.IncomeEmerald
 import com.example.ui.theme.NagadAccent
 import com.example.ui.theme.NeonCyan
@@ -119,7 +121,8 @@ fun ReportsScreen(
     onSelectPeriodScope: (ReportPeriodScope) -> Unit = {},
     onSelectAsmNameScope: (AsmNameReportScope) -> Unit = {},
     onSelectAreaRoleFilter: (AreaManagerRoleFilter) -> Unit = {},
-    onBackToReportCards: () -> Unit = {}
+    onBackToReportCards: () -> Unit = {},
+    isLoading: Boolean = false
 ) {
     val monthItems = remember(transactions, selectedMonth) {
         transactions.filter { it.date.startsWith(selectedMonth) }
@@ -165,19 +168,25 @@ fun ReportsScreen(
             .sumOf { it.amount }
     }
 
-    val mpoReportResult = remember(
+    val allScopedItems = remember(
         members,
         monthlySales,
         memberTakaJomaList,
         selectedMonth,
         periodScope
     ) {
-        ReportAnalyticsCalculator.buildMpoReport(
+        ReportAnalyticsCalculator.buildScopedMemberItems(
             members = members,
             monthlySales = monthlySales,
             submissions = memberTakaJomaList,
             selectedMonth = selectedMonth,
-            periodScope = periodScope,
+            periodScope = periodScope
+        )
+    }
+
+    val mpoReportResult = remember(allScopedItems) {
+        ReportAnalyticsCalculator.buildMpoReportFromItems(
+            allItems = allScopedItems,
             onlyMpoDesignation = true
         )
     }
@@ -186,33 +195,16 @@ fun ReportsScreen(
         ReportAnalyticsCalculator.calculateMemberTotals(filteredMpoItems)
     }
 
-    val asmDepotGroupsAll = remember(members, monthlySales, memberTakaJomaList, selectedMonth, periodScope) {
-        ReportAnalyticsCalculator.buildAsmDepotWiseReport(
-            members = members,
-            monthlySales = monthlySales,
-            submissions = memberTakaJomaList,
-            selectedMonth = selectedMonth,
-            periodScope = periodScope
-        )
+    val asmDepotGroupsAll = remember(allScopedItems) {
+        ReportAnalyticsCalculator.buildAsmDepotWiseReportFromItems(allScopedItems)
     }
     val asmDepotTotals = remember(asmDepotGroupsAll) {
         ReportAnalyticsCalculator.calculateGroupTotals(asmDepotGroupsAll)
     }
 
-    val asmNameReport = remember(
-        members,
-        monthlySales,
-        memberTakaJomaList,
-        selectedMonth,
-        periodScope,
-        asmNameScope
-    ) {
-        ReportAnalyticsCalculator.buildAsmNameWiseReport(
-            members = members,
-            monthlySales = monthlySales,
-            submissions = memberTakaJomaList,
-            selectedMonth = selectedMonth,
-            periodScope = periodScope,
+    val asmNameReport = remember(allScopedItems, asmNameScope) {
+        ReportAnalyticsCalculator.buildAsmNameWiseReportFromItems(
+            allItems = allScopedItems,
             scopeMode = asmNameScope
         )
     }
@@ -220,20 +212,9 @@ fun ReportsScreen(
         ReportAnalyticsCalculator.calculateGroupTotals(asmNameReport.rows)
     }
 
-    val areaRoleReport = remember(
-        members,
-        monthlySales,
-        memberTakaJomaList,
-        selectedMonth,
-        periodScope,
-        areaRoleFilter
-    ) {
-        ReportAnalyticsCalculator.buildAreaRoleWiseReport(
-            members = members,
-            monthlySales = monthlySales,
-            submissions = memberTakaJomaList,
-            selectedMonth = selectedMonth,
-            periodScope = periodScope,
+    val areaRoleReport = remember(allScopedItems, areaRoleFilter) {
+        ReportAnalyticsCalculator.buildAreaRoleWiseReportFromItems(
+            allItems = allScopedItems,
             roleFilter = areaRoleFilter
         )
     }
@@ -241,14 +222,8 @@ fun ReportsScreen(
         ReportAnalyticsCalculator.calculateGroupTotals(areaRoleReport.rows)
     }
 
-    val regionGroupsAll = remember(members, monthlySales, memberTakaJomaList, selectedMonth, periodScope) {
-        ReportAnalyticsCalculator.buildRegionWiseReport(
-            members = members,
-            monthlySales = monthlySales,
-            submissions = memberTakaJomaList,
-            selectedMonth = selectedMonth,
-            periodScope = periodScope
-        )
+    val regionGroupsAll = remember(allScopedItems) {
+        ReportAnalyticsCalculator.buildRegionWiseReportFromItems(allScopedItems)
     }
     val regionTotals = remember(regionGroupsAll) {
         ReportAnalyticsCalculator.calculateGroupTotals(regionGroupsAll)
@@ -258,21 +233,11 @@ fun ReportsScreen(
     val expenseColor = ExpenseCrimson
 
     if (!isDetailOpen) {
-        val mpoOverviewTotals = remember(mpoReportResult) {
-            ReportAnalyticsCalculator.calculateMemberTotals(mpoReportResult.items)
-        }
-        val asmDepotOverviewTotals = remember(asmDepotGroupsAll) {
-            ReportAnalyticsCalculator.calculateGroupTotals(asmDepotGroupsAll)
-        }
-        val asmNameOverviewTotals = remember(asmNameReport) {
-            ReportAnalyticsCalculator.calculateGroupTotals(asmNameReport.rows)
-        }
-        val areaOverviewTotals = remember(areaRoleReport) {
-            ReportAnalyticsCalculator.calculateGroupTotals(areaRoleReport.rows)
-        }
-        val regionOverviewTotals = remember(regionGroupsAll) {
-            ReportAnalyticsCalculator.calculateGroupTotals(regionGroupsAll)
-        }
+        val mpoOverviewTotals = mpoTotals
+        val asmDepotOverviewTotals = asmDepotTotals
+        val asmNameOverviewTotals = asmNameTotals
+        val areaOverviewTotals = amTotals
+        val regionOverviewTotals = regionTotals
 
         Column(
             modifier = modifier
@@ -296,6 +261,33 @@ fun ReportsScreen(
             ) {
                 CompositionLocalProvider(LocalContentColor provides GlassTextPrimary) {
                     Column(modifier = Modifier.fillMaxWidth()) {
+                        if (isLoading) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier
+                                        .size(18.dp)
+                                        .testTag("reports_firebase_loading_indicator"),
+                                    strokeWidth = 2.dp,
+                                    color = NeonCyan
+                                )
+                                Text(
+                                    text = "Loading report data...",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = GlassTextSecondary
+                                )
+                            }
+                            HorizontalDivider(
+                                thickness = 0.8.dp,
+                                color = Color.White.copy(alpha = 0.14f),
+                                modifier = Modifier.padding(horizontal = 12.dp)
+                            )
+                        }
                         CompactReportCalendarBar(
                             selectedMonth = selectedMonth,
                             periodScope = periodScope,
@@ -463,6 +455,32 @@ fun ReportsScreen(
         Column(
             modifier = Modifier.fillMaxSize()
         ) {
+            if (isLoading) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier
+                            .size(18.dp)
+                            .testTag("reports_firebase_loading_indicator"),
+                        strokeWidth = 2.dp,
+                        color = NeonCyan
+                    )
+                    Text(
+                        text = "Loading report data...",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = GlassTextSecondary
+                    )
+                }
+                HorizontalDivider(
+                    thickness = 0.8.dp,
+                    color = Color.White.copy(alpha = 0.14f)
+                )
+            }
             if (selectedCategory == ReportCategory.MONTHLY) {
                 // Dedicated Full Report Card Header
                 Row(

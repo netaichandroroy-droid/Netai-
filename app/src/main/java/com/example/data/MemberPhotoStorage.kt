@@ -105,28 +105,45 @@ object MemberPhotoStorage {
 
         return runCatching {
             val resolver = context.contentResolver
+            val boundsOptions = BitmapFactory.Options().apply {
+                inJustDecodeBounds = true
+            }
+            resolver.openInputStream(uri)?.use { input ->
+                BitmapFactory.decodeStream(input, null, boundsOptions)
+            }
+            val decodeOptions = BitmapFactory.Options().apply {
+                inSampleSize = calculateInSampleSize(
+                    rawWidth = boundsOptions.outWidth,
+                    rawHeight = boundsOptions.outHeight,
+                    targetMaxEdge = maxPx
+                )
+            }
             val decoded = resolver.openInputStream(uri)?.use { input ->
-                BitmapFactory.decodeStream(input)
+                BitmapFactory.decodeStream(input, null, decodeOptions)
             } ?: return null
 
-            val scaled = scaleDownIfNeeded(decoded, maxPx)
-            val dir = File(context.filesDir, dirName).apply {
-                if (!exists()) mkdirs()
-            }
-            val destFile = File(dir, "$safeId.jpg").canonicalFile
-            val canonicalDir = dir.canonicalFile
-            if (!destFile.path.startsWith(canonicalDir.path + File.separator)) {
-                return null
-            }
+            var scaled: Bitmap? = null
+            try {
+                scaled = scaleDownIfNeeded(decoded, maxPx)
+                val dir = File(context.filesDir, dirName).apply {
+                    if (!exists()) mkdirs()
+                }
+                val destFile = File(dir, "$safeId.jpg").canonicalFile
+                val canonicalDir = dir.canonicalFile
+                if (!destFile.path.startsWith(canonicalDir.path + File.separator)) {
+                    return null
+                }
 
-            FileOutputStream(destFile).use { out ->
-                scaled.compress(Bitmap.CompressFormat.JPEG, 86, out)
+                FileOutputStream(destFile).use { out ->
+                    scaled.compress(Bitmap.CompressFormat.JPEG, 86, out)
+                }
+                destFile.absolutePath
+            } finally {
+                if (scaled != null && scaled !== decoded) {
+                    scaled.recycle()
+                }
+                decoded.recycle()
             }
-            if (scaled !== decoded) {
-                scaled.recycle()
-            }
-            decoded.recycle()
-            destFile.absolutePath
         }.getOrNull()
     }
 
@@ -135,7 +152,18 @@ object MemberPhotoStorage {
         return runCatching {
             val file = File(path)
             if (!file.exists() || !file.isFile) return null
-            BitmapFactory.decodeFile(file.absolutePath)
+            val boundsOptions = BitmapFactory.Options().apply {
+                inJustDecodeBounds = true
+            }
+            BitmapFactory.decodeFile(file.absolutePath, boundsOptions)
+            val decodeOptions = BitmapFactory.Options().apply {
+                inSampleSize = calculateInSampleSize(
+                    rawWidth = boundsOptions.outWidth,
+                    rawHeight = boundsOptions.outHeight,
+                    targetMaxEdge = MAX_RECEIPT_PX
+                )
+            }
+            BitmapFactory.decodeFile(file.absolutePath, decodeOptions)
         }.getOrNull()
     }
 
@@ -144,7 +172,33 @@ object MemberPhotoStorage {
         val dir = File(context.cacheDir, "slip_captures").apply {
             if (!exists()) mkdirs()
         }
+        pruneStaleTempCaptures(dir)
         return File(dir, "capture_$safeId.jpg")
+    }
+
+    private fun pruneStaleTempCaptures(dir: File) {
+        runCatching {
+            val cutoffMs = System.currentTimeMillis() - TEMP_CAPTURE_TTL_MS
+            dir.listFiles()?.forEach { file ->
+                if (file.isFile && file.lastModified() < cutoffMs) {
+                    file.delete()
+                }
+            }
+        }
+    }
+
+    private fun calculateInSampleSize(
+        rawWidth: Int,
+        rawHeight: Int,
+        targetMaxEdge: Int
+    ): Int {
+        if (rawWidth <= 0 || rawHeight <= 0 || targetMaxEdge <= 0) return 1
+        var inSampleSize = 1
+        val maxLimit = targetMaxEdge * 2
+        while ((rawWidth / inSampleSize) > maxLimit || (rawHeight / inSampleSize) > maxLimit) {
+            inSampleSize *= 2
+        }
+        return inSampleSize.coerceAtLeast(1)
     }
 
     private fun scaleDownIfNeeded(bitmap: Bitmap, maxEdge: Int): Bitmap {
@@ -156,4 +210,6 @@ object MemberPhotoStorage {
         val targetH = (h * ratio).toInt().coerceAtLeast(1)
         return bitmap.scale(targetW, targetH)
     }
+
+    private const val TEMP_CAPTURE_TTL_MS = 24L * 60L * 60L * 1000L
 }

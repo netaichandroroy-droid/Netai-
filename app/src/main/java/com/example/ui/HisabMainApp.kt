@@ -45,6 +45,7 @@ import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.HorizontalDivider
@@ -136,6 +137,7 @@ import com.example.ui.theme.GlassTextSecondary
 import com.example.ui.theme.NeonBlue
 import com.example.ui.theme.NeonCyan
 import com.example.ui.theme.NeonEmerald
+import com.example.ui.theme.SilverBackground
 import com.example.ui.screens.AccountsScreen
 import com.example.ui.screens.AiCallCenterScreen
 import com.example.ui.screens.ChangePasswordDialog
@@ -187,6 +189,7 @@ fun HisabMainApp(
     onCheckAppUpdate: () -> Unit = {},
     onCompleteAppUpdate: () -> Unit = {},
     onOpenAppUpdateLink: (() -> Unit)? = null,
+    onOpenWebsiteMode: ((String?) -> Unit)? = null,
     openAiCallCenterSignal: Int = 0,
     autoStartMondayCallsSignal: Int = 0
 ) {
@@ -231,6 +234,7 @@ fun HisabMainApp(
     val controls by viewModel.controls.collectAsStateWithLifecycle()
     val driveState by viewModel.driveState.collectAsStateWithLifecycle()
     val cloudSyncState by viewModel.cloudSyncState.collectAsStateWithLifecycle()
+    val isFetchingData by viewModel.isFetchingData.collectAsStateWithLifecycle()
     val autoBackupRevision by viewModel.autoBackupRevision.collectAsStateWithLifecycle()
     val aiVoiceState by viewModel.aiVoiceState.collectAsStateWithLifecycle()
     val aiCallCenterState by viewModel.aiCallCenterState.collectAsStateWithLifecycle()
@@ -1064,14 +1068,23 @@ fun HisabMainApp(
                         viewModel.selectTab(HisabTab.SETTINGS)
                         viewModel.openSettingsSubPage(SettingsSubPage.MEMBER_LIST)
                     },
-                    onAddMemberClick = { showQuickAddMemberSheet = true }
+                    onAddMemberClick = { showQuickAddMemberSheet = true },
+                    onOpenWebsiteMode = {
+                        val targetUrl = MemberAppLinkStore.resolveDisplayUrl(memberAppDownloadUrl)
+                        if (onOpenWebsiteMode != null) {
+                            onOpenWebsiteMode(targetUrl)
+                        } else if (!MemberAppLinkStore.openUrlSafely(context, targetUrl)) {
+                            viewModel.showMessage("Could not open website link")
+                        }
+                    }
                 )
             },
             bottomBar = {
                 if (!useRail) {
+                    val activeNavbarTab = if (showReportMenuPopup) HisabTab.REPORTS else controls.selectedTab
                     StylishBottomNavBar(
                         items = HisabTab.entries.map { tab ->
-                            val selected = controls.selectedTab == tab
+                            val selected = activeNavbarTab == tab
                             StylishNavTab(
                                 id = tab.name,
                                 label = tab.label,
@@ -1080,7 +1093,12 @@ fun HisabMainApp(
                                 testTag = "nav_${tab.name.lowercase()}",
                                 onClick = {
                                     if (tab == HisabTab.REPORTS) {
-                                        showReportMenuPopup = !showReportMenuPopup
+                                        if (controls.selectedTab != HisabTab.REPORTS) {
+                                            viewModel.selectTab(HisabTab.REPORTS)
+                                            showReportMenuPopup = true
+                                        } else {
+                                            showReportMenuPopup = !showReportMenuPopup
+                                        }
                                     } else {
                                         showReportMenuPopup = false
                                         viewModel.selectTab(tab)
@@ -1115,18 +1133,24 @@ fun HisabMainApp(
                     .padding(innerPadding)
             ) {
                 if (useRail) {
+                    val activeRailTab = if (showReportMenuPopup) HisabTab.REPORTS else controls.selectedTab
                     NavigationRail(
                         modifier = Modifier.fillMaxHeight(),
-                        containerColor = Color(0xFF0A1324).copy(alpha = 0.92f)
+                        containerColor = SilverBackground
                     ) {
                         HisabTab.entries.forEach { tab ->
-                            val selected = controls.selectedTab == tab
+                            val selected = activeRailTab == tab
                             Box {
                                 NavigationRailItem(
                                     selected = selected,
                                     onClick = {
                                         if (tab == HisabTab.REPORTS) {
-                                            showReportMenuPopup = !showReportMenuPopup
+                                            if (controls.selectedTab != HisabTab.REPORTS) {
+                                                viewModel.selectTab(HisabTab.REPORTS)
+                                                showReportMenuPopup = true
+                                            } else {
+                                                showReportMenuPopup = !showReportMenuPopup
+                                            }
                                         } else {
                                             showReportMenuPopup = false
                                             viewModel.selectTab(tab)
@@ -1173,7 +1197,8 @@ fun HisabMainApp(
                             onOpenMemberTakaJoma = {
                                 viewModel.selectTab(HisabTab.SETTINGS)
                                 viewModel.openSettingsSubPage(SettingsSubPage.MEMBER_TAKA_JOMA)
-                            }
+                            },
+                            isLoading = isFetchingData
                         )
 
                         HisabTab.TRANSACTIONS -> TransactionsScreen(
@@ -1216,7 +1241,8 @@ fun HisabMainApp(
                             onSelectPeriodScope = viewModel::setReportPeriodScope,
                             onSelectAsmNameScope = viewModel::setAsmNameScope,
                             onSelectAreaRoleFilter = viewModel::setAreaRoleFilter,
-                            onBackToReportCards = { viewModel.closeReportDetail() }
+                            onBackToReportCards = { viewModel.closeReportDetail() },
+                            isLoading = isFetchingData
                         )
 
                         HisabTab.ACCOUNTS -> AccountsScreen(
@@ -1246,6 +1272,14 @@ fun HisabMainApp(
                                 onOpenOnlinePayment = { viewModel.openSettingsSubPage(SettingsSubPage.ONLINE_PAYMENT) },
                                 onOpenAiCallCenter = { viewModel.openSettingsSubPage(SettingsSubPage.AI_CALL_CENTER) },
                                 onOpenMemberAppLink = { showMemberAppLinkDialog = true },
+                                onOpenWebsite = {
+                                    val targetUrl = MemberAppLinkStore.resolveDisplayUrl(memberAppDownloadUrl)
+                                    if (onOpenWebsiteMode != null) {
+                                        onOpenWebsiteMode(targetUrl)
+                                    } else if (!MemberAppLinkStore.openUrlSafely(context, targetUrl)) {
+                                        viewModel.showMessage("Could not open website link")
+                                    }
+                                },
                                 onOpenChangePassword = { showChangePasswordDialog = true },
                                 onAppLogout = {
                                     viewModel.flushPendingDriveBackup(context)
@@ -1366,7 +1400,8 @@ fun HisabMainApp(
                                 onDeleteMember = viewModel::deleteMember,
                                 onResetPassword = { member -> viewModel.resetMemberPassword(member.id) },
                                 isSaving = controls.isSaving,
-                                externalSaveError = controls.lastSaveError
+                                externalSaveError = controls.lastSaveError,
+                                isLoading = isFetchingData
                             )
 
                             SettingsSubPage.ONLINE_PAYMENT -> OnlinePaymentScreen(
@@ -1539,6 +1574,14 @@ fun HisabMainApp(
                 val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
                 cm?.setPrimaryClip(android.content.ClipData.newPlainText("Member App Link", linkText))
                 viewModel.showMessage("Member mobile link copied")
+            },
+            onOpenWebsite = { url ->
+                showMemberAppLinkDialog = false
+                if (onOpenWebsiteMode != null) {
+                    onOpenWebsiteMode(url)
+                } else if (!MemberAppLinkStore.openUrlSafely(context, url)) {
+                    viewModel.showMessage("Could not open website link")
+                }
             }
         )
     }
@@ -1641,7 +1684,8 @@ private fun MemberAppLinkConfigDialog(
     onDismiss: () -> Unit,
     onSave: (String) -> Result<Unit>,
     onShareApk: () -> Unit,
-    onCopyLink: (String) -> Unit
+    onCopyLink: (String) -> Unit,
+    onOpenWebsite: (String) -> Unit
 ) {
     val activeLink = MemberAppLinkStore.resolveDisplayUrl(currentUrl)
     var urlInput by remember(currentUrl) { mutableStateOf(currentUrl) }
@@ -1725,6 +1769,15 @@ private fun MemberAppLinkConfigDialog(
                     )
                 }
                 androidx.compose.material3.OutlinedButton(
+                    onClick = { onOpenWebsite(activeLink) },
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("dialog_open_website_button")
+                ) {
+                    Text("Open Website Portal")
+                }
+                androidx.compose.material3.OutlinedButton(
                     onClick = onShareApk,
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -1763,7 +1816,8 @@ private fun HisabTopAppBar(
     onBackFromSubPage: () -> Unit,
     onBackFromReportDetail: () -> Unit,
     onOpenMemberList: () -> Unit,
-    onAddMemberClick: () -> Unit
+    onAddMemberClick: () -> Unit,
+    onOpenWebsiteMode: () -> Unit = {}
 ) {
     val isSettingsSubPage = selectedTab == HisabTab.SETTINGS && settingsSubPage != SettingsSubPage.MAIN
     val isReportSubPage = selectedTab == HisabTab.REPORTS && isReportDetailOpen
@@ -1823,6 +1877,20 @@ private fun HisabTopAppBar(
                     color = BrandDeep,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            IconButton(
+                onClick = onOpenWebsiteMode,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("top_header_website_mode_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Language,
+                    contentDescription = "Website Mode",
+                    tint = BrandDeep,
+                    modifier = Modifier.size(20.dp)
                 )
             }
 
