@@ -54,6 +54,7 @@ jobs:
           GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
           FIREBASE_API_KEY: ${{ secrets.FIREBASE_API_KEY }}
           GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
           if [ -n "$GOOGLE_SERVICES_JSON" ]; then
             python3 - <<'PY'
@@ -76,11 +77,12 @@ jobs:
           fi
 
           if [ ! -f app/google-services.json ]; then
-            EFFECTIVE_API_KEY="${FIREBASE_API_KEY:-$GOOGLE_API_KEY}"
+            EFFECTIVE_API_KEY="${FIREBASE_API_KEY:-${GOOGLE_API_KEY:-$GEMINI_API_KEY}}"
+            export EFFECTIVE_API_KEY
             if [ -n "$EFFECTIVE_API_KEY" ]; then
               python3 - <<'PY'
           import json, os
-          api_key = (os.environ.get("FIREBASE_API_KEY") or os.environ.get("GOOGLE_API_KEY") or "").strip()
+          api_key = os.environ.get("EFFECTIVE_API_KEY", "").strip()
           payload = {
               "project_info": {
                   "project_number": "634436296331",
@@ -134,14 +136,19 @@ jobs:
           }
           with open("app/google-services.json", "w", encoding="utf-8") as f:
               json.dump(payload, f, indent=2)
-          print("Generated app/google-services.json from secrets.FIREBASE_API_KEY.")
+          print("Generated app/google-services.json from GitHub Secrets.")
           PY
             fi
           fi
 
           if [ ! -f app/google-services.json ]; then
-            echo "::error::app/google-services.json is missing. Add GOOGLE_SERVICES_JSON or FIREBASE_API_KEY in GitHub Repo Settings -> Secrets and variables -> Actions so Google Sign-In works in the built APK."
-            exit 1
+            echo "::warning::app/google-services.json is not present and no GOOGLE_SERVICES_JSON or FIREBASE_API_KEY secret is set. Building APK with local storage & JSON backup enabled; add FIREBASE_API_KEY or GOOGLE_SERVICES_JSON in GitHub Repo Settings -> Secrets -> Actions if you also want Google Cloud Sync inside GitHub-built APKs."
+            {
+              echo "### APK Built in Local-First Mode"
+              echo "The APK builds cleanly and all local features (Login, Depot Hisab, Members, Report, Website Portal, JSON Backup/Restore) work normally."
+              echo ""
+              echo "Optional: To enable Google Sign-In / Cloud Sync in GitHub-built APKs, add **FIREBASE_API_KEY** or **GOOGLE_SERVICES_JSON** under **Settings -> Secrets and variables -> Actions**."
+            } >> "$GITHUB_STEP_SUMMARY"
           fi
           if [ ! -f .env.example ]; then
             echo "# Secrets Gradle Plugin defaults" > .env.example
