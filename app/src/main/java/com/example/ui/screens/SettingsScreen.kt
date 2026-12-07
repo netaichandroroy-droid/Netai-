@@ -34,7 +34,10 @@ import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.CloudUpload
+import androidx.compose.material.icons.outlined.Computer
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FileUpload
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Groups
@@ -42,12 +45,14 @@ import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.LinkOff
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.OpenInBrowser
 import androidx.compose.material.icons.outlined.Payments
 import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.PhoneInTalk
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.RecordVoiceOver
 import androidx.compose.material.icons.outlined.Replay
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.SystemUpdate
@@ -120,6 +125,7 @@ import java.util.Date
 import java.util.Locale
 
 private enum class SettingsDetailSheet {
+    WEBSITE_PORTAL,
     CLOUD_SYNC,
     APP_UPDATE,
     VOICE_REPORT,
@@ -150,6 +156,9 @@ fun SettingsScreen(
     onOpenAiCallCenter: () -> Unit = {},
     onOpenMemberAppLink: () -> Unit = {},
     onOpenWebsite: () -> Unit = {},
+    onCopyWebsiteLink: (String) -> Unit = {},
+    onShareWebsiteLink: (String) -> Unit = {},
+    onOpenWebsiteExternal: (String) -> Unit = {},
     onOpenChangePassword: () -> Unit,
     onAppLogout: () -> Unit,
     onExportJson: () -> Unit,
@@ -343,14 +352,14 @@ fun SettingsScreen(
                 SettingsListDivider()
 
                 SettingsListOptionRow(
-                    icon = Icons.Outlined.Language,
-                    title = "Web Portal (Website)",
+                    icon = Icons.Outlined.Computer,
+                    title = "Computer & Website Link",
                     subtitle = MemberAppLinkStore.resolveDisplayUrl(memberAppDownloadUrl),
-                    badgeText = "Open",
+                    badgeText = "PC / Web",
                     badgeBg = onBg,
                     badgeFg = onFg,
                     iconGlowColor = NeonEmerald,
-                    onClick = onOpenWebsite,
+                    onClick = { activeDetailSheet = SettingsDetailSheet.WEBSITE_PORTAL },
                     testTag = "settings_open_website_item"
                 )
                 SettingsListDivider()
@@ -519,6 +528,27 @@ fun SettingsScreen(
                     .padding(bottom = 24.dp)
             ) {
                 when (sheet) {
+                    SettingsDetailSheet.WEBSITE_PORTAL -> {
+                        val effectiveUrl = MemberAppLinkStore.resolveDisplayUrl(memberAppDownloadUrl)
+                        WebsitePortalSettingsPanel(
+                            websiteUrl = effectiveUrl,
+                            onCopyLink = { onCopyWebsiteLink(effectiveUrl) },
+                            onShareLink = { onShareWebsiteLink(effectiveUrl) },
+                            onOpenInApp = {
+                                activeDetailSheet = null
+                                onOpenWebsite()
+                            },
+                            onOpenExternalBrowser = {
+                                activeDetailSheet = null
+                                onOpenWebsiteExternal(effectiveUrl)
+                            },
+                            onEditCustomLink = {
+                                activeDetailSheet = null
+                                onOpenMemberAppLink()
+                            }
+                        )
+                    }
+
                     SettingsDetailSheet.CLOUD_SYNC -> {
                         CloudAutoSyncCard(
                             cloudSyncState = cloudSyncState,
@@ -628,6 +658,178 @@ fun SettingsScreen(
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun WebsitePortalSettingsPanel(
+    websiteUrl: String,
+    onCopyLink: () -> Unit,
+    onShareLink: () -> Unit,
+    onOpenInApp: () -> Unit,
+    onOpenExternalBrowser: () -> Unit,
+    onEditCustomLink: () -> Unit
+) {
+    SectionPanelCard(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            GlossyNeonIconOrb(
+                icon = Icons.Outlined.Computer,
+                contentDescription = null,
+                glowColor = NeonEmerald,
+                iconTint = Color.White,
+                size = 42.dp,
+                iconSize = 22.dp
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Computer & Website Portal",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "Direct access • No login screen on website",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = IncomeEmerald
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        GlossyInnerMetricTile(
+            accentColor = NeonCyan,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(12.dp)) {
+                Text(
+                    text = "Your Website Link (Open on Computer Browser)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = websiteUrl,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = NeonCyan
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        Text(
+            text = "Copy or share this link to WhatsApp/Email to open your Rangpur Depot dashboard on any computer without website login.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Button(
+                onClick = onCopyLink,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .minimumInteractiveComponentSize()
+                    .hisab3DButtonSurface(accentColor = NeonCyan, cornerRadius = 12.dp)
+                    .testTag("settings_copy_website_link_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.ContentCopy,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Copy Link")
+            }
+
+            OutlinedButton(
+                onClick = onShareLink,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .minimumInteractiveComponentSize()
+                    .testTag("settings_share_website_link_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Share,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Share to PC")
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedButton(
+                onClick = onOpenInApp,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .minimumInteractiveComponentSize()
+                    .testTag("settings_launch_inapp_website_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Language,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("In-App Web")
+            }
+
+            OutlinedButton(
+                onClick = onOpenExternalBrowser,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .minimumInteractiveComponentSize()
+                    .testTag("settings_launch_browser_website_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.OpenInBrowser,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Browser")
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        TextButton(
+            onClick = onEditCustomLink,
+            modifier = Modifier
+                .fillMaxWidth()
+                .minimumInteractiveComponentSize()
+                .testTag("settings_edit_website_link_button")
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Edit,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text("Edit Custom Website URL")
+        }
     }
 }
 

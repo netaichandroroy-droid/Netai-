@@ -474,7 +474,9 @@ class MainActivityLaunchTest {
     fun `website portal actions appear on login screen and admin settings`() {
         ActivityScenario.launch(MainActivity::class.java).use {
             composeRule.waitForIdle()
-            composeRule.onNodeWithTag("app_login_mode_website")
+            composeRule.onNodeWithTag("app_login_mode_website").assertDoesNotExist()
+            composeRule.onNodeWithTag("app_login_mode_mobile").assertDoesNotExist()
+            composeRule.onNodeWithTag("app_login_website_button")
                 .performScrollTo()
                 .assertIsDisplayed()
                 .performClick()
@@ -508,6 +510,15 @@ class MainActivityLaunchTest {
             composeRule.onNodeWithTag("settings_open_website_item")
                 .performScrollTo()
                 .assertIsDisplayed()
+                .performClick()
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithTag("settings_copy_website_link_button").assertIsDisplayed()
+            composeRule.onNodeWithTag("settings_share_website_link_button").assertIsDisplayed()
+            composeRule.onNodeWithTag("settings_launch_inapp_website_button").performClick()
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithTag("website_portal_screen").assertIsDisplayed()
         }
     }
 }

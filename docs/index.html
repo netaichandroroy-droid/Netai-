@@ -52,7 +52,7 @@
           <span id="apkVersionBadge" class="pill pill-cyan">Checking latest build...</span>
           <h2 class="hero-heading">Mobile App &amp; Cloud Ledger Website</h2>
           <p class="hero-copy">
-            Access Rangpur Depot balances, AM/MPO/ASM/RSM team hierarchy, monthly sales, and member deposit slips from any browser—or open directly inside the Android mobile app.
+            Open directly on your Computer or Phone — no website login required. Manage Rangpur Depot balances, AM/MPO/ASM/RSM team hierarchy, monthly sales, and deposit slips seamlessly.
           </p>
           <div class="action-row">
             <a id="downloadApkHeroBtn" class="btn btn-primary" href="https://github.com/netaichandroroy-droid/Netai-/raw/main/apk/Rafiqul-Islam.apk" target="_blank" rel="noopener">
@@ -61,9 +61,6 @@
             <a id="openAppHeroBtn" class="btn btn-emerald" href="hisabkhata://login">
               Launch Mobile App
             </a>
-            <button id="scrollLoginBtn" type="button" class="btn btn-outline">
-              Web Sign In
-            </button>
           </div>
           <p id="memberDeepLinkBanner" class="deep-link-note hidden"></p>
         </div>
@@ -99,45 +96,16 @@
       </div>
     </section>
 
-    <!-- Login Card (Shown when signed out) -->
-    <section id="loginSection" class="glass-card login-card">
-      <div class="section-head">
-        <h3>Web Portal Sign In</h3>
-        <span class="pill pill-purple">Admin &amp; Member Login</span>
-      </div>
-      <p class="muted-note">
-        Default Admin ID: <strong>rangpur</strong> / Password: <strong>rangpur</strong> (or your synced Admin password). Members sign in with their Member Code.
-      </p>
-      <form id="loginForm" class="form-grid" novalidate>
-        <div class="field">
-          <label for="loginIdInput">Login ID / Member Code</label>
-          <input id="loginIdInput" type="text" autocomplete="username" placeholder="e.g. rangpur or M101" required />
-        </div>
-        <div class="field">
-          <label for="loginPasswordInput">Password</label>
-          <div class="pw-wrap">
-            <input id="loginPasswordInput" type="password" autocomplete="current-password" placeholder="Enter password" required />
-            <button id="togglePasswordVisBtn" type="button" class="btn-icon" aria-label="Show or hide password">Show</button>
-          </div>
-        </div>
-        <div class="form-actions">
-          <button type="submit" class="btn btn-primary">Sign In to Portal</button>
-        </div>
-      </form>
-      <p id="loginErrorText" class="error-inline hidden"></p>
-    </section>
-
-    <!-- Authenticated Workspace -->
-    <section id="portalSection" class="hidden">
+    <!-- Direct Computer & Mobile Workspace (No Login Required) -->
+    <section id="portalSection">
       <div class="glass-card session-bar">
         <div>
           <span id="sessionRoleBadge" class="pill pill-emerald">Admin</span>
           <strong id="sessionTitle" class="session-title">RANGPUR DEPOT</strong>
-          <span id="sessionSubtitle" class="session-sub"></span>
+          <span id="sessionSubtitle" class="session-sub">Direct Computer &amp; Mobile Access</span>
         </div>
         <div class="session-actions">
           <button id="printReportBtn" type="button" class="btn btn-outline btn-sm">Print / Save PDF</button>
-          <button id="logoutBtn" type="button" class="btn btn-danger-outline btn-sm">Log Out</button>
         </div>
       </div>
 

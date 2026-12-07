@@ -96,69 +96,23 @@ function saveState() {
 function loadSavedSession() {
   try {
     const raw = localStorage.getItem(STORAGE_SESSION_KEY);
-    return raw ? JSON.parse(raw) : null;
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.role) return parsed;
+    }
   } catch {
-    return null;
+    // Ignore storage read errors
   }
+  return { role: "admin", loginId: "rangpur" };
 }
 
 function saveSession(session) {
-  activeSession = session;
+  activeSession = session || { role: "admin", loginId: "rangpur" };
   try {
-    if (session) {
-      localStorage.setItem(STORAGE_SESSION_KEY, JSON.stringify(session));
-    } else {
-      localStorage.removeItem(STORAGE_SESSION_KEY);
-    }
+    localStorage.setItem(STORAGE_SESSION_KEY, JSON.stringify(activeSession));
   } catch {
     // Ignore storage errors cleanly
   }
-}
-
-// PBKDF2-SHA256 verification matching Android PasswordHasher.kt:
-// pbkdf2_sha256$<iterations>$<base64_salt>$<base64_hash>
-async function verifyPbkdf2Password(rawPassword, storedHash) {
-  if (!rawPassword || !storedHash) return false;
-  const parts = storedHash.split("$");
-  if (parts.length !== 4 || parts[0] !== "pbkdf2_sha256") return false;
-  const iterations = Number.parseInt(parts[1], 10);
-  if (!Number.isFinite(iterations) || iterations < 10000 || iterations > 1000000) return false;
-
-  try {
-    const salt = base64ToBytes(parts[2]);
-    const expected = base64ToBytes(parts[3]);
-    const enc = new TextEncoder();
-    const keyMaterial = await crypto.subtle.importKey(
-      "raw",
-      enc.encode(rawPassword),
-      { name: "PBKDF2" },
-      false,
-      ["deriveBits"]
-    );
-    const bits = await crypto.subtle.deriveBits(
-      { name: "PBKDF2", hash: "SHA-256", salt, iterations },
-      keyMaterial,
-      expected.length * 8
-    );
-    const actual = new Uint8Array(bits);
-    if (actual.length !== expected.length) return false;
-    let diff = 0;
-    for (let i = 0; i < actual.length; i += 1) {
-      diff |= actual[i] ^ expected[i];
-    }
-    return diff === 0;
-  } catch {
-    return false;
-  }
-}
-
-function base64ToBytes(b64) {
-  const bin = atob(b64);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i += 1) {
-    bytes[i] = bin.charCodeAt(i);
-  }
-  return bytes;
 }
 
 function buildAppLaunchUri(memberCode = "") {
@@ -217,51 +171,10 @@ function handleQueryParams() {
   el("openAppHeroBtn").href = appUri;
 
   if (memberCode) {
-    el("loginIdInput").value = memberCode;
     const banner = el("memberDeepLinkBanner");
-    banner.textContent = `Member link detected for "${memberCode}". Tap "Launch Mobile App" or sign in below on the website.`;
+    banner.textContent = `Member link detected for "${memberCode}". You can browse the portal directly or tap "Launch Mobile App".`;
     banner.classList.remove("hidden");
   }
-}
-
-async function attemptLogin(rawId, rawPassword) {
-  const loginId = rawId.trim();
-  const password = rawPassword;
-  if (!loginId || !password) {
-    return { ok: false, error: "Please enter Login ID and password." };
-  }
-
-  // 1. Admin check
-  const adminCfg = appState.adminAuth || DEFAULT_STATE.adminAuth;
-  const targetAdminId = (adminCfg.loginId || "rangpur").trim();
-  if (loginId.toLowerCase() === targetAdminId.toLowerCase()) {
-    if (adminCfg.passwordHash) {
-      const valid = await verifyPbkdf2Password(password, adminCfg.passwordHash);
-      if (valid) return { ok: true, session: { role: "admin", loginId: targetAdminId } };
-    } else if (adminCfg.defaultPassword !== false && loginId.toLowerCase() === "rangpur" && password === "rangpur") {
-      return { ok: true, session: { role: "admin", loginId: "rangpur" } };
-    }
-  }
-
-  // 2. Member check
-  const member = (appState.members || []).find(
-    (m) => m.code && m.code.trim().toLowerCase() === loginId.toLowerCase()
-  );
-  if (member) {
-    if (member.isActive === false || member.active === false) {
-      return { ok: false, error: "Your member account is inactive. Please contact admin." };
-    }
-    if (member.passwordHash) {
-      const valid = await verifyPbkdf2Password(password, member.passwordHash);
-      if (valid) {
-        return { ok: true, session: { role: "member", memberId: member.id, memberCode: member.code, name: member.name } };
-      }
-    } else if (password.trim().toLowerCase() === member.code.trim().toLowerCase()) {
-      return { ok: true, session: { role: "member", memberId: member.id, memberCode: member.code, name: member.name } };
-    }
-  }
-
-  return { ok: false, error: "Invalid Login ID or password." };
 }
 
 function rankDesignation(desig = "") {
@@ -356,18 +269,17 @@ function addCell(tr, text, className = "") {
 }
 
 function renderDashboard() {
-  const isLoggedIn = Boolean(activeSession);
-  el("loginSection").classList.toggle("hidden", isLoggedIn);
-  el("portalSection").classList.toggle("hidden", !isLoggedIn);
-  el("mobileBottomNav")?.classList.toggle("hidden", !isLoggedIn);
-
-  if (!isLoggedIn) return;
+  if (!activeSession || !activeSession.role) {
+    activeSession = { role: "admin", loginId: "rangpur" };
+  }
+  el("portalSection")?.classList.remove("hidden");
+  el("mobileBottomNav")?.classList.remove("hidden");
 
   const isAdmin = activeSession.role === "admin";
   el("sessionRoleBadge").textContent = isAdmin ? "Admin" : "Member";
   el("sessionTitle").textContent = isAdmin ? "RANGPUR DEPOT" : (activeSession.name || activeSession.memberCode);
   el("sessionSubtitle").textContent = isAdmin
-    ? `Signed in as ${activeSession.loginId}`
+    ? "Direct Computer & Mobile Workspace (No Login Required)"
     : `Member Code: ${activeSession.memberCode}`;
   el("depositActionHeader").classList.toggle("hidden", !isAdmin);
   el("adminAddMemberCard")?.classList.toggle("hidden", !isAdmin);
@@ -741,41 +653,9 @@ function setupEventHandlers() {
   el("depositDateInput").value = todayIso();
   el("monthFilterInput").value = currentYearMonth();
 
-  el("scrollLoginBtn").addEventListener("click", () => {
-    el("loginSection").scrollIntoView({ behavior: "smooth" });
-    el("loginIdInput").focus();
-  });
-
-  el("togglePasswordVisBtn").addEventListener("click", () => {
-    const pw = el("loginPasswordInput");
-    const isHidden = pw.type === "password";
-    pw.type = isHidden ? "text" : "password";
-    el("togglePasswordVisBtn").textContent = isHidden ? "Hide" : "Show";
-  });
-
-  el("loginForm").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const errEl = el("loginErrorText");
-    errEl.classList.add("hidden");
-    const res = await attemptLogin(el("loginIdInput").value, el("loginPasswordInput").value);
-    if (!res.ok) {
-      errEl.textContent = res.error;
-      errEl.classList.remove("hidden");
-      return;
-    }
-    saveSession(res.session);
-    el("loginPasswordInput").value = "";
-    renderDashboard();
-  });
-
-  el("logoutBtn").addEventListener("click", () => {
-    saveSession(null);
-    renderDashboard();
-  });
-
-  el("printReportBtn").addEventListener("click", () => window.print());
-  el("monthFilterInput").addEventListener("change", () => renderDashboard());
-  el("inviteMemberSelect").addEventListener("change", updateGeneratedLinks);
+  el("printReportBtn")?.addEventListener("click", () => window.print());
+  el("monthFilterInput")?.addEventListener("change", () => renderDashboard());
+  el("inviteMemberSelect")?.addEventListener("change", updateGeneratedLinks);
 
   el("copyInviteUrlBtn").addEventListener("click", async () => {
     const url = el("generatedInviteUrl").value;

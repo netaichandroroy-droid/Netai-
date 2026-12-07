@@ -1280,6 +1280,31 @@ fun HisabMainApp(
                                         viewModel.showMessage("Could not open website link")
                                     }
                                 },
+                                onCopyWebsiteLink = { url ->
+                                    val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                                    cm?.setPrimaryClip(android.content.ClipData.newPlainText("Website Link", url))
+                                    viewModel.showMessage("Website link copied for computer")
+                                },
+                                onShareWebsiteLink = { url ->
+                                    val shareIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(android.content.Intent.EXTRA_SUBJECT, "RANGPUR DEPOT Website Link")
+                                        putExtra(
+                                            android.content.Intent.EXTRA_TEXT,
+                                            "Open RANGPUR DEPOT Website on Computer or Phone (No Login Required): $url"
+                                        )
+                                    }
+                                    val chooser = android.content.Intent.createChooser(shareIntent, "Share Website Link").apply {
+                                        addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    }
+                                    runCatching { context.startActivity(chooser) }
+                                        .onFailure { viewModel.showMessage("Could not share website link") }
+                                },
+                                onOpenWebsiteExternal = { url ->
+                                    if (!MemberAppLinkStore.openUrlSafely(context, url)) {
+                                        viewModel.showMessage("Could not open website in browser")
+                                    }
+                                },
                                 onOpenChangePassword = { showChangePasswordDialog = true },
                                 onAppLogout = {
                                     viewModel.flushPendingDriveBackup(context)
