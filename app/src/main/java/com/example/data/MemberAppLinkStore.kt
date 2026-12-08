@@ -22,10 +22,10 @@ class MemberAppLinkStore(context: Context) {
             } else {
                 ""
             }
-            if (fromPrefs.isNotEmpty()) return fromPrefs
+            if (fromPrefs.isNotEmpty() && !isBlockedPreviewUrl(fromPrefs)) return fromPrefs
             if (!prefs.contains(KEY_DOWNLOAD_URL)) {
                 val fromVault = DurableLocalVault.getSection(appContext, VAULT_SECTION)?.trim().orEmpty()
-                if (fromVault.isNotEmpty()) {
+                if (fromVault.isNotEmpty() && !isBlockedPreviewUrl(fromVault)) {
                     prefs.edit(commit = true) { putString(KEY_DOWNLOAD_URL, fromVault) }
                     return fromVault
                 }
@@ -89,6 +89,11 @@ class MemberAppLinkStore(context: Context) {
                     IllegalArgumentException("Please enter a valid http:// or https:// download link.")
                 )
             }
+            if (isBlockedPreviewUrl(normalized)) {
+                return Result.failure(
+                    IllegalArgumentException("Please use your GitHub Pages website link instead of an AI Studio preview link.")
+                )
+            }
             val prefsOk = prefs.edit().putString(KEY_DOWNLOAD_URL, normalized).commit()
             val vaultOk = DurableLocalVault.putSection(appContext, VAULT_SECTION, normalized)
             if (!prefsOk && !vaultOk) {
@@ -138,8 +143,16 @@ class MemberAppLinkStore(context: Context) {
         private val HAS_SCHEME_REGEX = Regex("^[a-zA-Z][a-zA-Z0-9+.-]*:.*")
         private val HOST_PORT_REGEX = Regex("^[a-zA-Z0-9.-]+:\\d+(/.*)?$")
 
+        fun isBlockedPreviewUrl(url: String): Boolean {
+            val host = runCatching { url.trim().toUri().host?.lowercase() }.getOrNull().orEmpty()
+            if (host.isEmpty()) return false
+            return (host.startsWith("ais-dev-") || host.startsWith("ais-pre-")) &&
+                host.endsWith(".run.app")
+        }
+
         fun resolveDisplayUrl(customUrl: String): String {
-            return customUrl.trim().takeIf { isValidHttpUrl(it) } ?: DEFAULT_MEMBER_APP_URL
+            val trimmed = customUrl.trim()
+            return trimmed.takeIf { isValidHttpUrl(it) && !isBlockedPreviewUrl(it) } ?: DEFAULT_MEMBER_APP_URL
         }
 
         fun isValidHttpUrl(url: String): Boolean {

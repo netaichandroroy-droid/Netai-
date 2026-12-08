@@ -332,9 +332,16 @@ class MemberAndPaymentStoreTest {
         val linkStore = MemberAppLinkStore(context)
         assertEquals("", linkStore.getDownloadUrl())
 
-        // Invalid schemes rejected
+        // Invalid schemes & AI Studio internal preview hosts rejected
         assertTrue(linkStore.saveDownloadUrl("javascript:alert(1)").isFailure)
         assertTrue(linkStore.saveDownloadUrl("file:///sdcard/app.apk").isFailure)
+        assertTrue(
+            linkStore.saveDownloadUrl("https://ais-pre-udmde7ccwqqf7ogtmzgk34-749135334440.asia-southeast1.run.app").isFailure
+        )
+        assertEquals(
+            MemberAppLinkStore.DEFAULT_MEMBER_APP_URL,
+            MemberAppLinkStore.resolveDisplayUrl("https://ais-dev-abc.asia-southeast1.run.app")
+        )
 
         // Valid URL saved & normalized
         val saved = linkStore.saveDownloadUrl("example.com/member-app.apk")

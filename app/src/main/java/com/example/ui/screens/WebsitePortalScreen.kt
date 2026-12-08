@@ -111,6 +111,7 @@ fun WebsitePortalScreen(
     var loadProgress by remember { mutableIntStateOf(0) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var defaultUserAgent by remember { mutableStateOf<String?>(null) }
+    var lastRequestedUrl by remember { mutableStateOf("") }
     var pendingFileCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
 
     val fileChooserLauncher = rememberLauncherForActivityResult(
@@ -561,6 +562,21 @@ fun WebsitePortalScreen(
                                 override fun onPageFinished(view: WebView?, url: String?) {
                                     loadProgress = 100
                                     val host = runCatching { url?.toUri()?.host?.lowercase() }.getOrNull().orEmpty()
+                                    if (host.isNotEmpty() && host != LOCAL_WEB_HOST && useLiveWebsite) {
+                                        val checkNotFoundJs = """
+                                            (function(){
+                                              var txt = ((document.body && document.body.innerText) || '') + ' ' + (document.title || '');
+                                              return txt.indexOf('Error: Page not found') !== -1 ||
+                                                txt.indexOf('The requested URL was not found on this server') !== -1 ||
+                                                txt.indexOf("There isn't a GitHub Pages site here") !== -1;
+                                            })();
+                                        """.trimIndent()
+                                        view?.evaluateJavascript(checkNotFoundJs) { res ->
+                                            if (res == "true") {
+                                                view.post { useLiveWebsite = false }
+                                            }
+                                        }
+                                    }
                                     if (host == LOCAL_WEB_HOST ||
                                         host == "netaichandroroy-droid.github.io" ||
                                         (resolvedLiveHost.isNotEmpty() && host == resolvedLiveHost)
@@ -570,15 +586,14 @@ fun WebsitePortalScreen(
                                 }
                             }
                             webViewRef = this
+                            lastRequestedUrl = targetUrl
                             loadUrl(targetUrl)
                         }
                     },
                     update = { wv ->
                         webViewRef = wv
-                        val currentHost = runCatching { wv.url?.toUri()?.host?.lowercase() }.getOrNull().orEmpty()
-                        val wantLocal = !useLiveWebsite
-                        val isCurrentlyLocal = currentHost == LOCAL_WEB_HOST
-                        if (wv.url.isNullOrBlank() || (wantLocal && !isCurrentlyLocal) || (!wantLocal && isCurrentlyLocal)) {
+                        if (lastRequestedUrl != targetUrl || wv.url.isNullOrBlank()) {
+                            lastRequestedUrl = targetUrl
                             wv.loadUrl(targetUrl)
                         }
                     },
