@@ -1305,6 +1305,21 @@ fun HisabMainApp(
                                         viewModel.showMessage("Could not open website in browser")
                                     }
                                 },
+                                onSaveWebsiteUrl = { rawUrl ->
+                                    val res = memberAppLinkStore.saveDownloadUrl(rawUrl)
+                                    res.onSuccess { saved ->
+                                        memberAppDownloadUrl = saved
+                                        viewModel.notifyMemberAppLinkUpdated()
+                                        viewModel.showMessage(
+                                            if (saved.isBlank()) {
+                                                "Default Web Software link restored"
+                                            } else {
+                                                "Web Software & Computer link saved"
+                                            }
+                                        )
+                                    }
+                                    res.map {}
+                                },
                                 onOpenChangePassword = { showChangePasswordDialog = true },
                                 onAppLogout = {
                                     viewModel.flushPendingDriveBackup(context)
@@ -1905,18 +1920,44 @@ private fun HisabTopAppBar(
                 )
             }
 
-            IconButton(
-                onClick = onOpenWebsiteMode,
+            Box(
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
-                    .testTag("top_header_website_mode_button")
+                    .clip(RoundedCornerShape(16.dp))
+                    .clickable(onClick = onOpenWebsiteMode)
+                    .padding(vertical = 4.dp)
+                    .testTag("top_header_website_mode_button"),
+                contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = Icons.Outlined.Language,
-                    contentDescription = "Website Mode",
-                    tint = BrandDeep,
-                    modifier = Modifier.size(20.dp)
-                )
+                Box(
+                    modifier = Modifier.glossyMetallicSurface(
+                        shape = RoundedCornerShape(14.dp),
+                        accentColor = NeonCyan,
+                        secondaryGlow = NeonBlue,
+                        borderWidth = 1.dp,
+                        streakIntensity = 0.7f
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Language,
+                            contentDescription = "Open Web Software",
+                            tint = BrandDeep,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "Web",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = BrandDeep,
+                            maxLines = 1
+                        )
+                    }
+                }
             }
 
             if (settingsSubPage != SettingsSubPage.MEMBER_LIST) {

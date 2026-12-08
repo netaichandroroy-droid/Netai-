@@ -483,6 +483,7 @@ class MainActivityLaunchTest {
             composeRule.waitForIdle()
 
             composeRule.onNodeWithTag("website_portal_screen").assertIsDisplayed()
+            composeRule.onNodeWithTag("website_desktop_mode_button").assertIsDisplayed()
             composeRule.onNodeWithTag("website_switch_mobile_button")
                 .assertIsDisplayed()
                 .performClick()
@@ -515,10 +516,21 @@ class MainActivityLaunchTest {
 
             composeRule.onNodeWithTag("settings_copy_website_link_button").assertIsDisplayed()
             composeRule.onNodeWithTag("settings_share_website_link_button").assertIsDisplayed()
-            composeRule.onNodeWithTag("settings_launch_inapp_website_button").performClick()
+            composeRule.onNodeWithTag("settings_website_url_input")
+                .performScrollTo()
+                .performTextInput("https://portal.rangpurdepot.com")
+            composeRule.onNodeWithTag("settings_save_website_url_button")
+                .performScrollTo()
+                .performClick()
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithTag("settings_launch_inapp_website_button")
+                .performScrollTo()
+                .performClick()
             composeRule.waitForIdle()
 
             composeRule.onNodeWithTag("website_portal_screen").assertIsDisplayed()
+            composeRule.onNodeWithText("https://portal.rangpurdepot.com").assertIsDisplayed()
         }
     }
 }

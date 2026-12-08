@@ -1017,6 +1017,13 @@ function registerPwaServiceWorker() {
   }
 }
 
+window.__hisabSetLayoutMode = function setLayoutModeFromAndroid(mode) {
+  const isMobile = mode === "mobile";
+  document.body.classList.toggle("mobile-mode", isMobile);
+  el("modeWebsiteBtn")?.classList.toggle("active", !isMobile);
+  el("modeMobileBtn")?.classList.toggle("active", isMobile);
+};
+
 // Direct sync bridge when running in Website Mode inside the Android Mobile App
 window.__hisabHydrateFromAndroid = function hydrateFromAndroid(payload) {
   if (!payload || typeof payload !== "object") return;
@@ -1031,10 +1038,8 @@ window.__hisabHydrateFromAndroid = function hydrateFromAndroid(payload) {
     saveSession(payload.session);
   }
   saveState();
-  if (payload.preferMobileLayout) {
-    document.body.classList.add("mobile-mode");
-    el("modeWebsiteBtn")?.classList.remove("active");
-    el("modeMobileBtn")?.classList.add("active");
+  if (typeof payload.preferMobileLayout === "boolean") {
+    window.__hisabSetLayoutMode(payload.preferMobileLayout ? "mobile" : "website");
   }
   renderDashboard();
 };

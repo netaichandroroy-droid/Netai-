@@ -1,8 +1,10 @@
 package com.example.ui.screens
 
 import android.annotation.SuppressLint
+import android.net.Uri
 import android.os.Build
 import android.view.ViewGroup
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -11,9 +13,10 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -30,12 +33,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Computer
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.OpenInBrowser
 import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -79,11 +82,14 @@ import com.example.ui.theme.GlassTextSecondary
 import com.example.ui.theme.NeonBlue
 import com.example.ui.theme.NeonCyan
 import com.example.ui.theme.NeonEmerald
+import com.example.ui.theme.NeonPurple
 import org.json.JSONArray
 import org.json.JSONObject
 
 private const val LOCAL_WEB_HOST = "appassets.local"
 private const val LOCAL_WEB_BASE_URL = "https://$LOCAL_WEB_HOST/index.html"
+private const val DESKTOP_WEB_USER_AGENT =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -100,25 +106,50 @@ fun WebsitePortalScreen(
         Build.FINGERPRINT.contains("robolectric", ignoreCase = true)
     }
 
-    var useLiveWebsite by remember { mutableStateOf(true) }
+    var useLiveWebsite by remember(liveWebsiteUrl) { mutableStateOf(true) }
+    var isDesktopView by remember { mutableStateOf(false) }
     var loadProgress by remember { mutableIntStateOf(0) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var defaultUserAgent by remember { mutableStateOf<String?>(null) }
+    var pendingFileCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
+
+    val fileChooserLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        pendingFileCallback?.onReceiveValue(uris.toTypedArray())
+        pendingFileCallback = null
+    }
 
     val resolvedLiveUrl = remember(liveWebsiteUrl, memberCode) {
         appendMemberQuery(liveWebsiteUrl.ifBlank { MemberAppLinkStore.DEFAULT_WEBSITE_URL }, memberCode)
+    }
+    val resolvedLiveHost = remember(resolvedLiveUrl) {
+        runCatching { resolvedLiveUrl.toUri().host?.lowercase() }.getOrNull().orEmpty()
     }
     val resolvedLocalUrl = remember(memberCode) {
         appendMemberQuery(LOCAL_WEB_BASE_URL, memberCode)
     }
     val targetUrl = if (useLiveWebsite) resolvedLiveUrl else resolvedLocalUrl
 
-    val hydrationScript = remember(context, activeSession, memberCode) {
-        val payloadJson = buildAndroidHydrationPayloadJson(
+    val hydrationPayloadJson = remember(context, activeSession, memberCode) {
+        buildAndroidHydrationPayloadJson(
             context = context,
             activeSession = activeSession,
             memberCode = memberCode
         )
-        "window.__hisabHydrateFromAndroid && window.__hisabHydrateFromAndroid($payloadJson);"
+    }
+
+    fun buildHydrationScript(desktopMode: Boolean): String {
+        val preferMobile = !desktopMode
+        return """
+            (function() {
+              if (window.__hisabHydrateFromAndroid) {
+                var payload = $hydrationPayloadJson;
+                payload.preferMobileLayout = $preferMobile;
+                window.__hisabHydrateFromAndroid(payload);
+              }
+            })();
+        """.trimIndent()
     }
 
     BackHandler {
@@ -132,6 +163,8 @@ fun WebsitePortalScreen(
 
     DisposableEffect(Unit) {
         onDispose {
+            pendingFileCallback?.onReceiveValue(null)
+            pendingFileCallback = null
             runCatching {
                 webViewRef?.stopLoading()
                 webViewRef?.destroy()
@@ -156,18 +189,18 @@ fun WebsitePortalScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     NetaiBrandLogoBadge(
-                        size = 34.dp,
+                        size = 32.dp,
                         glowColor = NeonCyan,
-                        contentDescription = "Website Mode",
+                        contentDescription = "Web Software Mode",
                         modifier = Modifier
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
 
-                    // Dual-mode segmented switch: Mobile Mode | Website Mode
+                    // Dual-mode segmented switch: Mobile Mode | Web Software
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = BrandDeep.copy(alpha = 0.08f),
@@ -182,7 +215,7 @@ fun WebsitePortalScreen(
                                     .minimumInteractiveComponentSize()
                                     .clip(RoundedCornerShape(10.dp))
                                     .clickable(onClick = onSwitchToMobileMode)
-                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                                    .padding(horizontal = 9.dp, vertical = 6.dp)
                                     .testTag("website_switch_mobile_button"),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -209,18 +242,18 @@ fun WebsitePortalScreen(
                                 color = BrandHeroStart
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Icon(
                                         imageVector = Icons.Outlined.Language,
-                                        contentDescription = "Website Mode Active",
+                                        contentDescription = "Web Software Active",
                                         tint = Color.White,
                                         modifier = Modifier.size(14.dp)
                                     )
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text(
-                                        text = "Website",
+                                        text = "Web",
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.Bold,
                                         color = Color.White,
@@ -233,8 +266,63 @@ fun WebsitePortalScreen(
 
                     Spacer(modifier = Modifier.weight(1f))
 
+                    // PC / Desktop View Toggle
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(11.dp),
+                        color = if (isDesktopView) NeonPurple.copy(alpha = 0.22f) else BrandDeep.copy(alpha = 0.08f),
+                        border = BorderStroke(
+                            1.dp,
+                            if (isDesktopView) NeonPurple.copy(alpha = 0.65f) else BrandDeep.copy(alpha = 0.16f)
+                        ),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(11.dp))
+                            .clickable {
+                                val nextDesktop = !isDesktopView
+                                isDesktopView = nextDesktop
+                                val wv = webViewRef
+                                if (wv != null) {
+                                    val baseUa = defaultUserAgent ?: wv.settings.userAgentString
+                                    wv.settings.userAgentString = if (nextDesktop) DESKTOP_WEB_USER_AGENT else baseUa
+                                    val host = runCatching { wv.url?.toUri()?.host?.lowercase() }.getOrNull().orEmpty()
+                                    if (host == LOCAL_WEB_HOST || host == "netaichandroroy-droid.github.io") {
+                                        val mode = if (nextDesktop) "website" else "mobile"
+                                        wv.evaluateJavascript(
+                                            "window.__hisabSetLayoutMode && window.__hisabSetLayoutMode('$mode');",
+                                            null
+                                        )
+                                    } else {
+                                        wv.reload()
+                                    }
+                                }
+                            }
+                            .testTag("website_desktop_mode_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Computer,
+                                contentDescription = "Toggle PC View",
+                                tint = BrandDeep,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text(
+                                text = "PC",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = BrandDeep,
+                                maxLines = 1
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.width(4.dp))
+
+                    Surface(
+                        shape = RoundedCornerShape(11.dp),
                         color = if (useLiveWebsite) {
                             NeonEmerald.copy(alpha = 0.16f)
                         } else {
@@ -246,7 +334,7 @@ fun WebsitePortalScreen(
                         ),
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(11.dp))
                             .clickable { useLiveWebsite = !useLiveWebsite }
                             .testTag("website_source_toggle_button")
                     ) {
@@ -257,7 +345,7 @@ fun WebsitePortalScreen(
                             color = BrandDeep,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
                         )
                     }
 
@@ -269,9 +357,9 @@ fun WebsitePortalScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Refresh,
-                            contentDescription = "Reload website",
+                            contentDescription = "Reload web software",
                             tint = BrandDeep,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(19.dp)
                         )
                     }
 
@@ -285,7 +373,7 @@ fun WebsitePortalScreen(
                             imageVector = Icons.Outlined.OpenInBrowser,
                             contentDescription = "Open in External Browser",
                             tint = BrandDeep,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(19.dp)
                         )
                     }
                 }
@@ -316,7 +404,7 @@ fun WebsitePortalScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = "Website Portal Mode",
+                            text = "Website & Web Software Mode",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             color = GlassTextPrimary
@@ -342,21 +430,56 @@ fun WebsitePortalScreen(
                                 ViewGroup.LayoutParams.MATCH_PARENT
                             )
                             setBackgroundColor(android.graphics.Color.parseColor("#050B18"))
+                            defaultUserAgent = settings.userAgentString
                             settings.apply {
                                 javaScriptEnabled = true
+                                javaScriptCanOpenWindowsAutomatically = true
                                 domStorageEnabled = true
                                 databaseEnabled = true
+                                loadsImagesAutomatically = true
                                 useWideViewPort = true
                                 loadWithOverviewMode = true
-                                builtInZoomControls = false
+                                setSupportZoom(true)
+                                builtInZoomControls = true
                                 displayZoomControls = false
                                 allowFileAccess = false
-                                allowContentAccess = false
+                                allowContentAccess = true
                                 mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                            }
+                            setDownloadListener { downloadUrl, _, _, _, _ ->
+                                val cleanUrl = downloadUrl?.trim().orEmpty()
+                                if (cleanUrl.startsWith("https://", ignoreCase = true) ||
+                                    cleanUrl.startsWith("http://", ignoreCase = true)
+                                ) {
+                                    MemberAppLinkStore.openUrlSafely(ctx, cleanUrl)
+                                }
                             }
                             webChromeClient = object : WebChromeClient() {
                                 override fun onProgressChanged(view: WebView?, newProgress: Int) {
                                     loadProgress = newProgress
+                                }
+
+                                override fun onShowFileChooser(
+                                    webView: WebView?,
+                                    filePathCallback: ValueCallback<Array<Uri>>?,
+                                    fileChooserParams: FileChooserParams?
+                                ): Boolean {
+                                    pendingFileCallback?.onReceiveValue(null)
+                                    pendingFileCallback = filePathCallback
+                                    val acceptTypes = fileChooserParams?.acceptTypes
+                                        ?.map { it.trim() }
+                                        ?.filter { it.isNotEmpty() }
+                                        ?.toTypedArray()
+                                        ?.takeIf { it.isNotEmpty() }
+                                        ?: arrayOf("*/*")
+                                    return runCatching {
+                                        fileChooserLauncher.launch(acceptTypes)
+                                        true
+                                    }.getOrElse {
+                                        pendingFileCallback?.onReceiveValue(null)
+                                        pendingFileCallback = null
+                                        false
+                                    }
                                 }
                             }
                             webViewClient = object : WebViewClient() {
@@ -392,9 +515,13 @@ fun WebsitePortalScreen(
                                         return true
                                     }
                                     val host = uri.host?.lowercase().orEmpty()
+                                    val matchesCustomLiveHost = resolvedLiveHost.isNotEmpty() &&
+                                        (host == resolvedLiveHost || host.endsWith(".$resolvedLiveHost"))
                                     val allowedInWebView = host == LOCAL_WEB_HOST ||
+                                        matchesCustomLiveHost ||
                                         host == "netaichandroroy-droid.github.io" ||
                                         host.endsWith(".firebaseapp.com") ||
+                                        host.endsWith(".web.app") ||
                                         host == "accounts.google.com"
                                     if (allowedInWebView) {
                                         return false
@@ -434,8 +561,11 @@ fun WebsitePortalScreen(
                                 override fun onPageFinished(view: WebView?, url: String?) {
                                     loadProgress = 100
                                     val host = runCatching { url?.toUri()?.host?.lowercase() }.getOrNull().orEmpty()
-                                    if (host == LOCAL_WEB_HOST || host == "netaichandroroy-droid.github.io") {
-                                        view?.evaluateJavascript(hydrationScript, null)
+                                    if (host == LOCAL_WEB_HOST ||
+                                        host == "netaichandroroy-droid.github.io" ||
+                                        (resolvedLiveHost.isNotEmpty() && host == resolvedLiveHost)
+                                    ) {
+                                        view?.evaluateJavascript(buildHydrationScript(isDesktopView), null)
                                     }
                                 }
                             }

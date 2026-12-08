@@ -68,6 +68,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -108,6 +109,8 @@ import com.example.ui.components.GlossyInnerMetricTile
 import com.example.ui.components.GlossyNeonIconOrb
 import com.example.ui.components.SectionPanelCard
 import com.example.ui.components.hisab3DButtonSurface
+import com.example.ui.components.hisab3DFieldDepth
+import com.example.ui.components.hisabFormFieldColors
 import com.example.ui.theme.BrandDeep
 import com.example.ui.theme.CardSurfaceSolid
 import com.example.ui.theme.ExpenseCrimson
@@ -159,6 +162,7 @@ fun SettingsScreen(
     onCopyWebsiteLink: (String) -> Unit = {},
     onShareWebsiteLink: (String) -> Unit = {},
     onOpenWebsiteExternal: (String) -> Unit = {},
+    onSaveWebsiteUrl: (String) -> Result<Unit> = { Result.success(Unit) },
     onOpenChangePassword: () -> Unit,
     onAppLogout: () -> Unit,
     onExportJson: () -> Unit,
@@ -353,9 +357,9 @@ fun SettingsScreen(
 
                 SettingsListOptionRow(
                     icon = Icons.Outlined.Computer,
-                    title = "Computer & Website Link",
+                    title = "Computer & Web Software",
                     subtitle = MemberAppLinkStore.resolveDisplayUrl(memberAppDownloadUrl),
-                    badgeText = "PC / Web",
+                    badgeText = "Web / PC",
                     badgeBg = onBg,
                     badgeFg = onFg,
                     iconGlowColor = NeonEmerald,
@@ -532,6 +536,7 @@ fun SettingsScreen(
                         val effectiveUrl = MemberAppLinkStore.resolveDisplayUrl(memberAppDownloadUrl)
                         WebsitePortalSettingsPanel(
                             websiteUrl = effectiveUrl,
+                            rawCustomUrl = memberAppDownloadUrl,
                             onCopyLink = { onCopyWebsiteLink(effectiveUrl) },
                             onShareLink = { onShareWebsiteLink(effectiveUrl) },
                             onOpenInApp = {
@@ -542,10 +547,7 @@ fun SettingsScreen(
                                 activeDetailSheet = null
                                 onOpenWebsiteExternal(effectiveUrl)
                             },
-                            onEditCustomLink = {
-                                activeDetailSheet = null
-                                onOpenMemberAppLink()
-                            }
+                            onSaveWebsiteUrl = onSaveWebsiteUrl
                         )
                     }
 
@@ -664,12 +666,16 @@ fun SettingsScreen(
 @Composable
 private fun WebsitePortalSettingsPanel(
     websiteUrl: String,
+    rawCustomUrl: String,
     onCopyLink: () -> Unit,
     onShareLink: () -> Unit,
     onOpenInApp: () -> Unit,
     onOpenExternalBrowser: () -> Unit,
-    onEditCustomLink: () -> Unit
+    onSaveWebsiteUrl: (String) -> Result<Unit>
 ) {
+    var urlInput by remember(rawCustomUrl) { mutableStateOf(rawCustomUrl) }
+    var urlError by remember { mutableStateOf<String?>(null) }
+
     SectionPanelCard(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -686,13 +692,13 @@ private fun WebsitePortalSettingsPanel(
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Computer & Website Portal",
+                    text = "Computer & Web Software Link",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = "Direct access • No login screen on website",
+                    text = "Open inside mobile app or on any computer",
                     style = MaterialTheme.typography.labelSmall,
                     color = IncomeEmerald
                 )
@@ -708,7 +714,7 @@ private fun WebsitePortalSettingsPanel(
         ) {
             Column(modifier = Modifier.padding(12.dp)) {
                 Text(
-                    text = "Your Website Link (Open on Computer Browser)",
+                    text = "Active Web Software & Computer Link",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -724,25 +730,39 @@ private fun WebsitePortalSettingsPanel(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        Text(
-            text = "Copy or share this link to WhatsApp/Email to open your Rangpur Depot dashboard on any computer without website login.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        Button(
+            onClick = onOpenInApp,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .hisab3DButtonSurface(accentColor = NeonEmerald, cornerRadius = 12.dp)
+                .testTag("settings_launch_inapp_website_button")
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Language,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = "Open Web Software (Inside App)",
+                fontWeight = FontWeight.Bold
+            )
+        }
 
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(8.dp))
 
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Button(
+            OutlinedButton(
                 onClick = onCopyLink,
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
                     .weight(1f)
                     .minimumInteractiveComponentSize()
-                    .hisab3DButtonSurface(accentColor = NeonCyan, cornerRadius = 12.dp)
                     .testTag("settings_copy_website_link_button")
             ) {
                 Icon(
@@ -774,61 +794,98 @@ private fun WebsitePortalSettingsPanel(
 
         Spacer(modifier = Modifier.height(8.dp))
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            OutlinedButton(
-                onClick = onOpenInApp,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                    .weight(1f)
-                    .minimumInteractiveComponentSize()
-                    .testTag("settings_launch_inapp_website_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Language,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("In-App Web")
-            }
-
-            OutlinedButton(
-                onClick = onOpenExternalBrowser,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                    .weight(1f)
-                    .minimumInteractiveComponentSize()
-                    .testTag("settings_launch_browser_website_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.OpenInBrowser,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Browser")
-            }
-        }
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        TextButton(
-            onClick = onEditCustomLink,
+        OutlinedButton(
+            onClick = onOpenExternalBrowser,
+            shape = RoundedCornerShape(12.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .minimumInteractiveComponentSize()
-                .testTag("settings_edit_website_link_button")
+                .testTag("settings_launch_browser_website_button")
         ) {
             Icon(
-                imageVector = Icons.Outlined.Edit,
+                imageVector = Icons.Outlined.OpenInBrowser,
                 contentDescription = null,
                 modifier = Modifier.size(16.dp)
             )
             Spacer(modifier = Modifier.width(6.dp))
-            Text("Edit Custom Website URL")
+            Text("Open in Computer / Mobile Browser")
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+        HorizontalDivider(color = Color.White.copy(alpha = 0.14f))
+        Spacer(modifier = Modifier.height(12.dp))
+
+        Text(
+            text = "Link Custom Web Software URL (Optional)",
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+
+        OutlinedTextField(
+            value = urlInput,
+            onValueChange = {
+                urlInput = it
+                urlError = null
+            },
+            label = { Text("Web Software / Website URL (https://...)") },
+            placeholder = { Text(MemberAppLinkStore.DEFAULT_WEBSITE_URL) },
+            singleLine = true,
+            shape = RoundedCornerShape(12.dp),
+            colors = hisabFormFieldColors(NeonCyan),
+            modifier = Modifier
+                .fillMaxWidth()
+                .hisab3DFieldDepth(NeonCyan)
+                .testTag("settings_website_url_input")
+        )
+
+        if (!urlError.isNullOrBlank()) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = urlError ?: "",
+                style = MaterialTheme.typography.bodySmall,
+                color = ExpenseCrimson
+            )
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Button(
+                onClick = {
+                    val result = onSaveWebsiteUrl(urlInput)
+                    result.onFailure { err ->
+                        urlError = err.localizedMessage ?: "Please enter a valid https:// URL."
+                    }
+                },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .minimumInteractiveComponentSize()
+                    .testTag("settings_save_website_url_button")
+            ) {
+                Text("Save Link")
+            }
+
+            if (rawCustomUrl.isNotBlank() || urlInput.isNotBlank()) {
+                OutlinedButton(
+                    onClick = {
+                        urlInput = ""
+                        urlError = null
+                        onSaveWebsiteUrl("")
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("settings_reset_website_url_button")
+                ) {
+                    Text("Default")
+                }
+            }
         }
     }
 }

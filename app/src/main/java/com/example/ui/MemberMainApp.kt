@@ -424,18 +424,43 @@ private fun MemberTopAppBar(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
-            IconButton(
-                onClick = onOpenWebsiteMode,
+            Box(
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
-                    .testTag("member_top_website_mode_button")
+                    .clip(RoundedCornerShape(16.dp))
+                    .clickable(onClick = onOpenWebsiteMode)
+                    .padding(vertical = 4.dp)
+                    .testTag("member_top_website_mode_button"),
+                contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = Icons.Outlined.Language,
-                    contentDescription = "Website Mode",
-                    tint = com.example.ui.theme.BrandDeep,
-                    modifier = Modifier.size(20.dp)
-                )
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = com.example.ui.theme.NeonCyan.copy(alpha = 0.16f),
+                    border = androidx.compose.foundation.BorderStroke(
+                        1.dp,
+                        com.example.ui.theme.NeonCyan.copy(alpha = 0.45f)
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Language,
+                            contentDescription = "Open Web Software",
+                            tint = com.example.ui.theme.BrandDeep,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "Web",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = com.example.ui.theme.BrandDeep,
+                            maxLines = 1
+                        )
+                    }
+                }
             }
         }
     }
