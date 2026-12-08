@@ -16,5 +16,28 @@ data class Member(
     val address: String = "",
     val joiningDate: String = "",
     val profilePhotoPath: String = "",
-    val salesAmount: Double = 0.0
-)
+    val salesAmount: Double = 0.0,
+    val memberCategory: String = CATEGORY_SALES
+) {
+    val resolvedCategory: String
+        get() = normalizeCategory(memberCategory)
+
+    val isSalesMember: Boolean
+        get() = resolvedCategory == CATEGORY_SALES
+
+    val isDistributionMember: Boolean
+        get() = resolvedCategory == CATEGORY_DISTRIBUTION
+
+    companion object {
+        const val CATEGORY_SALES = "sales"
+        const val CATEGORY_DISTRIBUTION = "distribution"
+
+        fun normalizeCategory(raw: String?): String {
+            return if (raw?.trim().equals(CATEGORY_DISTRIBUTION, ignoreCase = true)) {
+                CATEGORY_DISTRIBUTION
+            } else {
+                CATEGORY_SALES
+            }
+        }
+    }
+}

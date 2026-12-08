@@ -98,10 +98,12 @@ import androidx.core.content.FileProvider
 import com.example.data.MemberPhotoStorage
 import com.example.model.BangladeshBankDirectory
 import com.example.model.BanglaFormatters
+import com.example.model.DaAreaSalesCalculator
 import com.example.model.Member
 import com.example.model.MemberSalesDuesCalculator
 import com.example.model.MemberTakaJoma
 import com.example.model.PaymentMethodCategory
+import com.example.model.ReportAnalyticsCalculator
 import com.example.model.TakaJomaStatus
 import com.example.ui.components.DepositSlipAttachmentPreview
 import com.example.ui.components.GlossyFormSectionHeader
@@ -170,21 +172,29 @@ fun MemberTakaJomaScreen(
     val scope = rememberCoroutineScope()
     val latestExternalSaveError by androidx.compose.runtime.rememberUpdatedState(externalSaveError)
 
+    val isDaMember = remember(currentMember?.designation) {
+        currentMember != null && DaAreaSalesCalculator.isDaDesignation(currentMember.designation)
+    }
+    val canPickMemberCode = isAdminMode || adminMembers.isNotEmpty()
+
     var pendingSubmissionId by remember { mutableStateOf(UUID.randomUUID().toString()) }
-    var selectedMemberId by remember(currentMember?.id) {
-        mutableStateOf(currentMember?.id ?: "")
+    var selectedMemberId by remember(currentMember?.id, isDaMember) {
+        mutableStateOf(if (isDaMember) "" else currentMember?.id ?: "")
     }
-    var name by remember(currentMember?.id) {
-        mutableStateOf(currentMember?.name.orEmpty())
+    var autoFilledFromMemberId by remember(currentMember?.id, isDaMember) {
+        mutableStateOf<String?>(if (isDaMember) null else currentMember?.id)
     }
-    var code by remember(currentMember?.id) {
-        mutableStateOf(currentMember?.code.orEmpty())
+    var name by remember(currentMember?.id, isDaMember) {
+        mutableStateOf(if (isDaMember) "" else currentMember?.name.orEmpty())
     }
-    var designation by remember(currentMember?.id) {
-        mutableStateOf(currentMember?.designation.orEmpty())
+    var code by remember(currentMember?.id, isDaMember) {
+        mutableStateOf(if (isDaMember) "" else currentMember?.code.orEmpty())
     }
-    var area by remember(currentMember?.id) {
-        mutableStateOf(currentMember?.area.orEmpty())
+    var designation by remember(currentMember?.id, isDaMember) {
+        mutableStateOf(if (isDaMember) "" else currentMember?.designation.orEmpty())
+    }
+    var area by remember(currentMember?.id, isDaMember) {
+        mutableStateOf(if (isDaMember) "" else currentMember?.area.orEmpty())
     }
     var depot by remember(currentMember?.id) {
         mutableStateOf(currentMember?.depot.orEmpty())
@@ -250,6 +260,7 @@ fun MemberTakaJomaScreen(
 
     fun applyMemberAutoFill(member: Member) {
         selectedMemberId = member.id
+        autoFilledFromMemberId = member.id
         name = member.name
         code = member.code
         designation = member.designation
@@ -264,10 +275,25 @@ fun MemberTakaJomaScreen(
         currentMember?.code,
         currentMember?.designation,
         currentMember?.area,
-        currentMember?.depot
+        currentMember?.depot,
+        isDaMember
     ) {
         if (currentMember != null) {
-            applyMemberAutoFill(currentMember)
+            if (isDaMember) {
+                if (selectedMemberId == currentMember.id) {
+                    selectedMemberId = ""
+                    autoFilledFromMemberId = null
+                    name = ""
+                    code = ""
+                    designation = ""
+                    area = ""
+                }
+                if (depot.isBlank()) {
+                    depot = currentMember.depot
+                }
+            } else if (selectedMemberId.isBlank() || selectedMemberId == currentMember.id) {
+                applyMemberAutoFill(currentMember)
+            }
         }
     }
 
@@ -316,9 +342,13 @@ fun MemberTakaJomaScreen(
                 GlossyFormSectionHeader(
                     icon = Icons.Outlined.Payments,
                     title = "Deposit Details",
-                    subtitle = if (isAdminMode) "Admin Deposit Entry" else "Submit Slip & Amount",
+                    subtitle = when {
+                        isAdminMode -> "Admin Deposit Entry"
+                        canPickMemberCode -> "Select MPO Code or Enter Code"
+                        else -> "Submit Slip & Amount"
+                    },
                     glowColor = NeonEmerald,
-                    trailing = if (currentMember != null || selectedMemberId.isNotBlank()) {
+                    trailing = if (selectedMemberId.isNotBlank()) {
                         {
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
@@ -327,7 +357,11 @@ fun MemberTakaJomaScreen(
                                 shadowElevation = 3.dp
                             ) {
                                 Text(
-                                    text = "Auto-filled",
+                                    text = if (code.isNotBlank() && canPickMemberCode && !isAdminMode) {
+                                        "Code: ${code.trim()}"
+                                    } else {
+                                        "Auto-filled"
+                                    },
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = IncomeEmerald,
@@ -338,20 +372,49 @@ fun MemberTakaJomaScreen(
                     } else null
                 )
 
-                if (isAdminMode && adminMembers.isNotEmpty()) {
+                val chipMembers = remember(isAdminMode, adminMembers, currentMember) {
+                    if (isAdminMode) {
+                        MemberSalesDuesCalculator.sortMembersByArea(adminMembers)
+                    } else if (adminMembers.isNotEmpty()) {
+                        val salesCandidates = adminMembers
+                            .filter { !it.isDistributionMember }
+                            .ifEmpty { adminMembers }
+                        val myArea = MemberSalesDuesCalculator.normalizeText(currentMember?.area.orEmpty()).lowercase()
+                        val myDepot = MemberSalesDuesCalculator.normalizeText(currentMember?.depot.orEmpty()).lowercase()
+                        val sortedAll = MemberSalesDuesCalculator.sortMembersByArea(salesCandidates)
+                        sortedAll.sortedBy { candidate ->
+                            val candArea = MemberSalesDuesCalculator.normalizeText(candidate.area).lowercase()
+                            val candDepot = MemberSalesDuesCalculator.normalizeText(candidate.depot).lowercase()
+                            when {
+                                myArea.isNotEmpty() && candArea == myArea -> 0
+                                myDepot.isNotEmpty() && candDepot == myDepot -> 1
+                                else -> 2
+                            }
+                        }
+                    } else {
+                        emptyList()
+                    }
+                }
+
+                if (chipMembers.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(10.dp))
                     Text(
-                        text = "Select from Member List (Auto-fill)",
+                        text = if (isAdminMode) {
+                            "Select from Member List (Auto-fill)"
+                        } else {
+                            "Select MPO / Member Code (Auto-fill)"
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         color = GlassTextSecondary
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     LazyRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("taka_joma_member_chips_row")
                     ) {
-                        val areaSortedMembers = MemberSalesDuesCalculator.sortMembersByArea(adminMembers)
-                        items(areaSortedMembers, key = { it.id }) { member ->
+                        items(chipMembers, key = { it.id }) { member ->
                             val isSelected = selectedMemberId == member.id
                             val chipLabel = if (member.code.isNotBlank()) {
                                 "${member.code} • ${member.name}"
@@ -378,7 +441,7 @@ fun MemberTakaJomaScreen(
                         onValueChange = { input ->
                             name = input
                             formError = null
-                            if (isAdminMode) {
+                            if (canPickMemberCode) {
                                 val trimmed = input.trim()
                                 val matched = if (trimmed.isNotEmpty()) {
                                     adminMembers.firstOrNull { m ->
@@ -387,6 +450,7 @@ fun MemberTakaJomaScreen(
                                 } else null
                                 if (matched != null) {
                                     selectedMemberId = matched.id
+                                    autoFilledFromMemberId = matched.id
                                     code = matched.code
                                     designation = matched.designation
                                     area = matched.area
@@ -424,20 +488,32 @@ fun MemberTakaJomaScreen(
                             onValueChange = { input ->
                                 code = input
                                 formError = null
-                                if (isAdminMode) {
-                                    val trimmed = input.trim()
-                                    val matched = if (trimmed.isNotEmpty()) {
-                                        adminMembers.firstOrNull { m ->
-                                            m.code.isNotBlank() && m.code.trim().equals(trimmed, ignoreCase = true)
-                                        }
-                                    } else null
-                                    if (matched != null) {
-                                        selectedMemberId = matched.id
-                                        name = matched.name
-                                        designation = matched.designation
-                                        area = matched.area
-                                        depot = matched.depot
+                                val trimmed = input.trim()
+                                val matched = if (trimmed.isNotEmpty()) {
+                                    adminMembers.firstOrNull { m ->
+                                        m.code.isNotBlank() && m.code.trim().equals(trimmed, ignoreCase = true)
                                     }
+                                } else null
+                                if (matched != null) {
+                                    selectedMemberId = matched.id
+                                    autoFilledFromMemberId = matched.id
+                                    name = matched.name
+                                    designation = matched.designation
+                                    area = matched.area
+                                    depot = matched.depot
+                                } else if (autoFilledFromMemberId != null) {
+                                    selectedMemberId = ""
+                                    autoFilledFromMemberId = null
+                                    name = ""
+                                    designation = ""
+                                    area = ""
+                                    if (isAdminMode) {
+                                        depot = ""
+                                    } else if (currentMember != null) {
+                                        depot = currentMember.depot
+                                    }
+                                } else {
+                                    selectedMemberId = ""
                                 }
                             },
                             label = { Text("Code *") },
@@ -1093,10 +1169,22 @@ fun MemberTakaJomaScreen(
                             }
                             else -> {
                                 isSubmitting = true
-                                val cleanDesignation = designation.trim()
-                                val cleanArea = area.trim()
-                                val resolvedMemberId = currentMember?.id
-                                    ?: selectedMemberId.ifBlank { "admin_manual" }
+                                val matchedByCode = adminMembers.firstOrNull { m ->
+                                    m.code.isNotBlank() && m.code.trim().equals(cleanCode, ignoreCase = true)
+                                }
+                                val resolvedMemberId = when {
+                                    matchedByCode != null -> matchedByCode.id
+                                    selectedMemberId.isNotBlank() -> selectedMemberId
+                                    isAdminMode -> "admin_manual"
+                                    currentMember != null && (currentMember.code.isBlank() || currentMember.code.trim().equals(cleanCode, ignoreCase = true)) -> currentMember.id
+                                    else -> "admin_manual"
+                                }
+                                val finalDesignation = designation.trim().ifEmpty {
+                                    matchedByCode?.designation.orEmpty().trim()
+                                }
+                                val finalArea = area.trim().ifEmpty {
+                                    matchedByCode?.area.orEmpty().trim()
+                                }
                                 onSubmit(
                                     pendingSubmissionId,
                                     resolvedMemberId,
@@ -1109,8 +1197,8 @@ fun MemberTakaJomaScreen(
                                     "",
                                     selectedPhotoPath,
                                     selectedSlipHash,
-                                    cleanDesignation,
-                                    cleanArea
+                                    finalDesignation,
+                                    finalArea
                                 ) { ok ->
                                     isSubmitting = false
                                     if (ok) {
@@ -1128,7 +1216,15 @@ fun MemberTakaJomaScreen(
                                         dropdownExpanded = false
                                         selectedCategoryFilter = null
                                         bankSearchQuery = ""
-                                        if (currentMember != null) {
+                                        if (currentMember != null && isDaMember) {
+                                            selectedMemberId = ""
+                                            autoFilledFromMemberId = null
+                                            name = ""
+                                            code = ""
+                                            designation = ""
+                                            area = ""
+                                            depot = currentMember.depot
+                                        } else if (currentMember != null) {
                                             applyMemberAutoFill(currentMember)
                                         } else {
                                             val activeMembers = adminMembers.filter { it.isActive }
@@ -1143,6 +1239,7 @@ fun MemberTakaJomaScreen(
                                                 area = ""
                                                 depot = ""
                                                 selectedMemberId = ""
+                                                autoFilledFromMemberId = null
                                             }
                                         }
                                         formError = null

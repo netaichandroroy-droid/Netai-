@@ -186,9 +186,27 @@ function rankDesignation(desig = "") {
   return 5;
 }
 
+function isDaOrDeliveryManDesignation(desig = "") {
+  const d = String(desig || "").replace(/[_-]+/g, " ").trim();
+  if (!d) return false;
+  return /\b(d\.?a|delivery\s*(?:man|assistant)|deliveryman)\b/i.test(d);
+}
+
+function isPrivilegedCollectorMember(member) {
+  if (!member) return false;
+  const d = String(member.designation || "").replace(/[_-]+/g, " ").trim();
+  if (!d) return false;
+  return isDaOrDeliveryManDesignation(d) || /\b(a\.?m|area\s*manager|r\.?s\.?m|a\.?s\.?m|r\.?s\.?c)\b/i.test(d);
+}
+
 // Mirrors Android AM -> MPOs grouped by Area, AM below their MPOs, ASM/RSM by Depot at bottom
 function buildOrderedTeamRows(selectedMonth) {
-  const members = (appState.members || []).filter((m) => m.isActive !== false && m.active !== false);
+  const members = (appState.members || []).filter(
+    (m) =>
+      m.isActive !== false &&
+      m.active !== false &&
+      String(m.memberCategory || "").trim().toLowerCase() !== "distribution"
+  );
   const salesMap = new Map();
   let totalAllMpoSalesTpVat = 0;
 
@@ -203,12 +221,19 @@ function buildOrderedTeamRows(selectedMonth) {
     else if (nameKey) salesMap.set(nameKey, prev);
   }
 
-  const depositByMember = new Map();
+  const depositByMemberId = new Map();
+  const depositByFallbackCode = new Map();
   for (const dep of appState.memberTakaJoma || []) {
     if ((dep.approvalStatus || "APPROVED").toUpperCase() !== "APPROVED") continue;
     if (selectedMonth && !(dep.date || "").startsWith(selectedMonth)) continue;
-    const key = dep.memberId || (dep.code || "").trim().toLowerCase();
-    depositByMember.set(key, (depositByMember.get(key) || 0) + (Number(dep.amount) || 0));
+    const amt = Number(dep.amount) || 0;
+    const depMemberId = (dep.memberId || "").trim();
+    const depCodeKey = (dep.code || "").trim().toLowerCase();
+    if (depMemberId && depMemberId !== "admin_manual") {
+      depositByMemberId.set(depMemberId, (depositByMemberId.get(depMemberId) || 0) + amt);
+    } else if (depCodeKey) {
+      depositByFallbackCode.set(depCodeKey, (depositByFallbackCode.get(depCodeKey) || 0) + amt);
+    }
   }
 
   const ams = members.filter((m) => rankDesignation(m.designation) === 2);
@@ -247,7 +272,9 @@ function buildOrderedTeamRows(selectedMonth) {
     if (rankDesignation(m.designation) === 1) {
       totalAllMpoSalesTpVat += sales.tpVat;
     }
-    const deposits = (depositByMember.get(m.id) || 0) || (codeKey ? depositByMember.get(codeKey) || 0 : 0);
+    const deposits =
+      (depositByMemberId.get(m.id) || 0) +
+      (codeKey ? depositByFallbackCode.get(codeKey) || 0 : 0);
     return {
       member: m,
       roleRank: rankDesignation(m.designation),
@@ -382,9 +409,15 @@ function renderDashboard() {
   allOption.textContent = "General Website & App Link";
   inviteMemberSelect.appendChild(allOption);
 
+  const activeMemberObj = !isAdmin
+    ? (appState.members || []).find((m) => m.id === activeSession.memberId)
+    : null;
+  const salesMembersForDeposit = (appState.members || []).filter(
+    (m) => String(m.memberCategory || "").trim().toLowerCase() !== "distribution"
+  );
   const selectableMembers = isAdmin
-    ? appState.members
-    : appState.members.filter((m) => m.id === activeSession.memberId);
+    ? (appState.members || [])
+    : (salesMembersForDeposit.length > 0 ? salesMembersForDeposit : (appState.members || []));
 
   if (selectableMembers.length === 0) {
     const opt = document.createElement("option");
@@ -392,10 +425,13 @@ function renderDashboard() {
     opt.textContent = isAdmin ? "Admin Manual Entry" : (activeSession.name || "Self");
     depositMemberSelect.appendChild(opt);
   } else {
-    for (const m of selectableMembers) {
+    const orderedSelectMembers = [...selectableMembers].sort(
+      (a, b) => rankDesignation(a.designation) - rankDesignation(b.designation)
+    );
+    for (const m of orderedSelectMembers) {
       const opt1 = document.createElement("option");
       opt1.value = m.id;
-      opt1.textContent = `${m.name} (${m.code || m.designation || "Member"})`;
+      opt1.textContent = `${m.code ? `${m.code} • ` : ""}${m.name} (${m.designation || "Member"})`;
       depositMemberSelect.appendChild(opt1);
 
       if (salesMemberSelect) {
@@ -411,7 +447,12 @@ function renderDashboard() {
       inviteMemberSelect.appendChild(opt2);
     }
   }
-  if (prevDepVal) depositMemberSelect.value = prevDepVal;
+  if (prevDepVal) {
+    depositMemberSelect.value = prevDepVal;
+  } else if (!isAdmin && activeSession.memberId && !isDaOrDeliveryManDesignation(activeMemberObj?.designation)) {
+    const selfExists = selectableMembers.some((m) => m.id === activeSession.memberId);
+    if (selfExists) depositMemberSelect.value = activeSession.memberId;
+  }
   if (salesMemberSelect && prevSalesVal) salesMemberSelect.value = prevSalesVal;
   if (prevInvVal) inviteMemberSelect.value = prevInvVal;
   updateGeneratedLinks();
@@ -419,9 +460,16 @@ function renderDashboard() {
   // Render Deposits Table
   const depositsBody = el("depositsBody");
   depositsBody.replaceChildren();
+  const activeCodeLower = (activeSession.memberCode || "").trim().toLowerCase();
   const visibleDeposits = isAdmin
     ? appState.memberTakaJoma
-    : appState.memberTakaJoma.filter((d) => d.memberId === activeSession.memberId);
+    : appState.memberTakaJoma.filter(
+        (d) =>
+          d.memberId === activeSession.memberId ||
+          ((!d.memberId || d.memberId === "admin_manual") &&
+            activeCodeLower &&
+            (d.code || "").trim().toLowerCase() === activeCodeLower)
+      );
 
   if (visibleDeposits.length === 0) {
     const tr = document.createElement("tr");

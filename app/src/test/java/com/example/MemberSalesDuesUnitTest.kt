@@ -6,6 +6,7 @@ import com.example.model.MemberTakaJoma
 import com.example.model.MonthlySalesRecord
 import com.example.model.TakaJomaStatus
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MemberSalesDuesUnitTest {
@@ -653,4 +654,212 @@ class MemberSalesDuesUnitTest {
         assertEquals(5000.0, dayWise[1].approvedAmount, 0.001)
         assertEquals(0.0, dayWise[1].pendingAmount, 0.001)
     }
+
+    @Test
+    fun buildAllMemberSummaries_excludesDistributionMembersEvenWithMatchingSalesOrDeposits() {
+        val salesMpo = Member(
+            id = "m_mpo",
+            name = "Karim MPO",
+            designation = "MPO",
+            phone = "01711111111",
+            depot = "Rangpur",
+            code = "M-101",
+            area = "Sadar",
+            memberCategory = Member.CATEGORY_SALES
+        )
+        val daMember = Member(
+            id = "m_da",
+            name = "Babul DA",
+            designation = "DA",
+            phone = "01722222222",
+            depot = "Rangpur",
+            code = "D-201",
+            area = "Sadar",
+            memberCategory = Member.CATEGORY_DISTRIBUTION,
+            salesAmount = 4000.0
+        )
+        val dicMember = Member(
+            id = "m_dic",
+            name = "Salam DIC",
+            designation = "DIC",
+            phone = "01733333333",
+            depot = "Rangpur",
+            code = "D-202",
+            area = "Sadar",
+            memberCategory = Member.CATEGORY_DISTRIBUTION
+        )
+        val sales = listOf(
+            MonthlySalesRecord(
+                id = "s_1",
+                yearMonth = "2026-11",
+                code = "M-101",
+                name = "Karim MPO",
+                tpSales = 10000.0,
+                tpPlusVat = 11500.0
+            ),
+            MonthlySalesRecord(
+                id = "s_da",
+                yearMonth = "2026-11",
+                code = "D-201",
+                name = "Babul DA",
+                tpSales = 2000.0,
+                tpPlusVat = 2300.0
+            )
+        )
+        val submissions = listOf(
+            MemberTakaJoma(
+                id = "tj_da",
+                memberId = "m_da",
+                name = "Babul DA",
+                code = "D-201",
+                depot = "Rangpur",
+                amount = 1000.0,
+                date = "2026-11-22",
+                approvalStatus = TakaJomaStatus.APPROVED.wireValue
+            )
+        )
+
+        val summaries = MemberSalesDuesCalculator.buildAllMemberSummaries(
+            members = listOf(salesMpo, daMember, dicMember),
+            monthlySales = sales,
+            submissions = submissions
+        )
+
+        // Must only include salesMpo; DA and DIC must NOT appear directly or as unlinked rows
+        assertEquals(listOf("m_mpo"), summaries.map { it.memberId })
+        val sampleCsv = com.example.data.SalesSheetParser.buildSampleCsv(listOf(salesMpo, daMember, dicMember))
+        assertEquals(true, sampleCsv.contains("Karim MPO"))
+        assertEquals(false, sampleCsv.contains("Babul DA"))
+        assertEquals(false, sampleCsv.contains("Salam DIC"))
+    }
+
+    @Test
+    fun daAreaSalesCalculator_matchesAreaMposAndComputesTwoPercentTpPlusVat() {
+        assertEquals(true, com.example.model.DaAreaSalesCalculator.isDaDesignation("DA"))
+        assertEquals(true, com.example.model.DaAreaSalesCalculator.isDaDesignation("D.A"))
+        assertEquals(true, com.example.model.DaAreaSalesCalculator.isDaDesignation("Delivery Assistant"))
+        assertEquals(false, com.example.model.DaAreaSalesCalculator.isDaDesignation("DIC"))
+        assertEquals(false, com.example.model.DaAreaSalesCalculator.isDaDesignation("Asst:DIC"))
+        assertEquals(false, com.example.model.DaAreaSalesCalculator.isDaDesignation("MPO"))
+
+        val daSadar = Member(
+            id = "m_da_sadar",
+            name = "Babul DA",
+            designation = "DA",
+            phone = "01710000001",
+            depot = "Rangpur",
+            code = "DA-01",
+            area = "Sadar",
+            memberCategory = Member.CATEGORY_DISTRIBUTION
+        )
+        val mpoSadar1 = Member(
+            id = "m_mpo_1",
+            name = "Karim MPO",
+            designation = "MPO",
+            phone = "01710000002",
+            depot = "Rangpur",
+            code = "M-101",
+            area = "sadar",
+            salesAmount = 5000.0
+        )
+        val mpoSadar2 = Member(
+            id = "m_mpo_2",
+            name = "Hasan MPO",
+            designation = "Sr. MPO",
+            phone = "01710000003",
+            depot = "Rangpur",
+            code = "M-102",
+            area = "Sadar"
+        )
+        val amSadar = Member(
+            id = "m_am_1",
+            name = "Jamal AM",
+            designation = "AM",
+            phone = "01710000004",
+            depot = "Rangpur",
+            code = "AM-01",
+            area = "Sadar"
+        )
+        val mpoOtherArea = Member(
+            id = "m_mpo_other",
+            name = "Rana MPO",
+            designation = "MPO",
+            phone = "01710000005",
+            depot = "Rangpur",
+            code = "M-201",
+            area = "Pirganj"
+        )
+
+        val sales = listOf(
+            MonthlySalesRecord("s_1", "2026-11", "M-101", "Karim MPO", tpSales = 8000.0, tpPlusVat = 10000.0),
+            MonthlySalesRecord("s_2", "2026-11", "M-102", "Hasan MPO", tpSales = 4000.0, tpPlusVat = 5000.0),
+            MonthlySalesRecord("s_am", "2026-11", "AM-01", "Jamal AM", tpSales = 50000.0, tpPlusVat = 60000.0),
+            MonthlySalesRecord("s_other", "2026-11", "M-201", "Rana MPO", tpSales = 30000.0, tpPlusVat = 35000.0)
+        )
+
+        val monthSummary = com.example.model.DaAreaSalesCalculator.buildDaAreaSummary(
+            daMember = daSadar,
+            allMembers = listOf(daSadar, mpoSadar1, mpoSadar2, amSadar, mpoOtherArea),
+            monthlySales = sales,
+            selectedMonth = "2026-11",
+            periodScope = com.example.model.ReportPeriodScope.SELECTED_MONTH
+        )
+
+        assertEquals(listOf("m_mpo_2", "m_mpo_1"), monthSummary.mpoRows.map { it.member.id })
+        assertEquals(15000.0, monthSummary.totalMpoTpPlusVatSales, 0.001)
+        assertEquals(300.0, monthSummary.totalTwoPercentCommission, 0.001)
+        val karimRow = monthSummary.mpoRows.first { it.member.id == "m_mpo_1" }
+        assertEquals(200.0, karimRow.twoPercentAmount, 0.001)
+
+        val allTimeSummary = com.example.model.DaAreaSalesCalculator.buildDaAreaSummary(
+            daMember = daSadar,
+            allMembers = listOf(daSadar, mpoSadar1, mpoSadar2, amSadar, mpoOtherArea),
+            monthlySales = sales,
+            selectedMonth = "2026-11",
+            periodScope = com.example.model.ReportPeriodScope.ALL_TIME
+        )
+        assertEquals(20000.0, allTimeSummary.totalMpoTpPlusVatSales, 0.001)
+        assertEquals(400.0, allTimeSummary.totalTwoPercentCommission, 0.001)
+    }
+
+    @Test
+    fun deliveryMan_and_DA_areTreatedEquivalently_forAreaMpoSalesAndCommission() {
+        assertTrue(com.example.model.DaAreaSalesCalculator.isDaDesignation("DA"))
+        assertTrue(com.example.model.DaAreaSalesCalculator.isDaDesignation("Delivery Man"))
+        assertTrue(com.example.model.DaAreaSalesCalculator.isDaDesignation("deliveryman"))
+
+        val deliveryMan = Member(
+            id = "m_dm_1",
+            name = "Babul Delivery Man",
+            designation = "Delivery Man",
+            phone = "01710000009",
+            depot = "Rangpur",
+            code = "DM-01",
+            area = "Sadar",
+            memberCategory = Member.CATEGORY_DISTRIBUTION
+        )
+        val mpo = Member(
+            id = "m_mpo_sadar",
+            name = "Karim MPO",
+            designation = "MPO",
+            phone = "01710000002",
+            depot = "Rangpur",
+            code = "M-101",
+            area = "Sadar"
+        )
+        val sales = listOf(
+            MonthlySalesRecord("s_1", "2026-11", "M-101", "Karim MPO", tpSales = 8000.0, tpPlusVat = 10000.0)
+        )
+
+        val summaries = com.example.model.DaAreaSalesCalculator.buildAllDaSummaries(
+            allMembers = listOf(deliveryMan, mpo),
+            monthlySales = sales,
+            selectedMonth = "2026-11"
+        )
+        assertEquals(1, summaries.size)
+        assertEquals(deliveryMan.id, summaries.single().daMember.id)
+        assertEquals(10000.0, summaries.single().totalMpoTpPlusVatSales, 0.001)
+        assertEquals(200.0, summaries.single().totalTwoPercentCommission, 0.001)
+    }
 }
+

@@ -114,7 +114,8 @@ class MemberStore(context: Context) {
                         address = obj.optString("address", "").trim(),
                         joiningDate = obj.optString("joiningDate", "").trim(),
                         profilePhotoPath = obj.optString("profilePhotoPath", "").trim(),
-                        salesAmount = obj.optDouble("salesAmount", 0.0).takeIf { !it.isNaN() && it >= 0.0 } ?: 0.0
+                        salesAmount = obj.optDouble("salesAmount", 0.0).takeIf { !it.isNaN() && it >= 0.0 } ?: 0.0,
+                        memberCategory = Member.normalizeCategory(obj.optString("memberCategory", Member.CATEGORY_SALES))
                     )
                 )
             }
@@ -170,6 +171,7 @@ class MemberStore(context: Context) {
                 put("joiningDate", member.joiningDate)
                 put("profilePhotoPath", member.profilePhotoPath)
                 put("salesAmount", member.salesAmount)
+                put("memberCategory", member.resolvedCategory)
             }
             array.put(obj)
         }

@@ -43,6 +43,7 @@ import com.example.model.AsmNameReportScope
 import com.example.model.BanglaFormatters
 import com.example.model.BangladeshBankDirectory
 import com.example.model.HisabTransaction
+import com.example.model.MemberSalesDuesCalculator
 import com.example.model.Member
 import com.example.model.MemberTakaJoma
 import com.example.model.MonthlySalesRecord
@@ -81,6 +82,7 @@ enum class HisabTab(val label: String) {
 enum class SettingsSubPage {
     MAIN,
     MEMBER_LIST,
+    DISTRIBUTION_MEMBERS,
     ONLINE_PAYMENT,
     MEMBER_TAKA_JOMA,
     SALES_UPLOAD,
@@ -557,7 +559,15 @@ class LocalHisabViewModel(
         return if (isAdminSession) {
             store.loadAll()
         } else {
-            scopedMemberId?.let { store.loadForMember(it) } ?: emptyList()
+            val targetId = scopedMemberId ?: return emptyList()
+            val scopedMember = memberStore.loadAll().firstOrNull { it.id == targetId }
+            if (scopedMember != null) {
+                store.loadAll().filter { entry ->
+                    MemberSalesDuesCalculator.matchesSubmissionToMember(entry, scopedMember)
+                }
+            } else {
+                store.loadForMember(targetId)
+            }
         }
     }
 
@@ -2036,6 +2046,7 @@ class LocalHisabViewModel(
         joiningDate: String = "",
         code: String = "",
         area: String = "",
+        memberCategory: String = Member.CATEGORY_SALES,
         onComplete: (Boolean) -> Unit
     ) {
         if (_controls.value.isSaving) return
@@ -2055,6 +2066,7 @@ class LocalHisabViewModel(
         val cleanJoiningDate = joiningDate.trim()
         val cleanCode = code.trim().replace(Regex("\\s+"), " ")
         val cleanArea = area.trim()
+        val cleanCategory = Member.normalizeCategory(memberCategory)
         if (cleanCode.isEmpty()) {
             val msg = "Please enter a member code"
             _controls.update { it.copy(isSaving = false, lastSaveError = msg) }
@@ -2119,7 +2131,8 @@ class LocalHisabViewModel(
                     isDefaultPassword = true,
                     email = cleanEmail,
                     address = cleanAddress,
-                    joiningDate = cleanJoiningDate.ifBlank { BanglaFormatters.todayIso() }
+                    joiningDate = cleanJoiningDate.ifBlank { BanglaFormatters.todayIso() },
+                    memberCategory = cleanCategory
                 )
                 savedMember = created
                 currentMembers + created
@@ -2142,7 +2155,8 @@ class LocalHisabViewModel(
                             passwordHash = refreshedHash,
                             email = cleanEmail,
                             address = cleanAddress,
-                            joiningDate = cleanJoiningDate
+                            joiningDate = cleanJoiningDate,
+                            memberCategory = cleanCategory
                         ).also { savedMember = it }
                     } else {
                         existing
@@ -2439,17 +2453,71 @@ class LocalHisabViewModel(
             return
         }
         _controls.update { it.copy(isSaving = true, lastSaveError = null) }
-        val effectiveMemberId = if (isAdminSession) {
-            memberId.ifBlank { "admin_manual" }
+        val allMembers = memberStore.loadAll()
+        val cleanInputCode = code.trim()
+        val loggedInMember = scopedMemberId?.let { id -> allMembers.firstOrNull { it.id == id } }
+        val passedMember = memberId
+            .takeIf { it.isNotBlank() && it != "admin_manual" }
+            ?.let { id -> allMembers.firstOrNull { it.id == id } }
+        val matchedByCode = if (cleanInputCode.isNotEmpty()) {
+            allMembers.firstOrNull { m ->
+                m.code.isNotBlank() && m.code.trim().equals(cleanInputCode, ignoreCase = true)
+            }
         } else {
-            scopedMemberId ?: memberId
+            null
         }
-        val storedMember = memberStore.findById(effectiveMemberId)
-        val cleanName = name.trim().ifEmpty { storedMember?.name.orEmpty().trim() }
-        val cleanCode = code.trim().ifEmpty { storedMember?.code.orEmpty().trim() }
-        val cleanDepot = depot.trim().ifEmpty { storedMember?.depot.orEmpty().trim() }
-        val cleanDesignation = designation.trim().ifEmpty { storedMember?.designation.orEmpty().trim() }
-        val cleanArea = area.trim().ifEmpty { storedMember?.area.orEmpty().trim() }
+        val effectiveMemberId = when {
+            matchedByCode != null -> matchedByCode.id
+            isAdminSession -> memberId.ifBlank { "admin_manual" }
+            passedMember != null && passedMember.id != scopedMemberId -> passedMember.id
+            cleanInputCode.isNotEmpty() &&
+                loggedInMember != null &&
+                loggedInMember.code.isNotBlank() &&
+                !loggedInMember.code.trim().equals(cleanInputCode, ignoreCase = true) -> "admin_manual"
+            else -> scopedMemberId ?: memberId.ifBlank { "admin_manual" }
+        }
+        val storedMember = matchedByCode
+            ?: allMembers.firstOrNull { it.id == effectiveMemberId }
+        val submittingForDifferentMatchedMember =
+            matchedByCode != null && scopedMemberId != null && matchedByCode.id != scopedMemberId
+        val submittingForDifferentUnlistedCode =
+            matchedByCode == null && effectiveMemberId == "admin_manual" && !isAdminSession
+
+        val cleanName = when {
+            submittingForDifferentMatchedMember &&
+                (name.isBlank() || name.trim().equals(loggedInMember?.name?.trim(), ignoreCase = true)) -> {
+                storedMember?.name.orEmpty().trim()
+            }
+            submittingForDifferentUnlistedCode &&
+                name.trim().equals(loggedInMember?.name?.trim(), ignoreCase = true) -> {
+                cleanInputCode
+            }
+            else -> name.trim().ifEmpty { storedMember?.name.orEmpty().trim() }
+        }
+        val cleanCode = cleanInputCode.ifEmpty { storedMember?.code.orEmpty().trim() }
+        val cleanDepot = if (submittingForDifferentMatchedMember && depot.isBlank()) {
+            storedMember?.depot.orEmpty().trim()
+        } else {
+            depot.trim().ifEmpty { storedMember?.depot.orEmpty().trim() }
+        }
+        val cleanDesignation = when {
+            submittingForDifferentMatchedMember &&
+                (designation.isBlank() || designation.trim().equals(loggedInMember?.designation?.trim(), ignoreCase = true)) -> {
+                storedMember?.designation.orEmpty().trim()
+            }
+            submittingForDifferentUnlistedCode &&
+                designation.trim().equals(loggedInMember?.designation?.trim(), ignoreCase = true) -> ""
+            else -> designation.trim().ifEmpty { storedMember?.designation.orEmpty().trim() }
+        }
+        val cleanArea = when {
+            submittingForDifferentMatchedMember &&
+                (area.isBlank() || area.trim().equals(loggedInMember?.area?.trim(), ignoreCase = true)) -> {
+                storedMember?.area.orEmpty().trim()
+            }
+            submittingForDifferentUnlistedCode &&
+                area.trim().equals(loggedInMember?.area?.trim(), ignoreCase = true) -> ""
+            else -> area.trim().ifEmpty { storedMember?.area.orEmpty().trim() }
+        }
         val cleanBank = bankName.trim()
         val cleanPhotoPath = photoPath.trim()
         if (cleanName.isEmpty() || cleanCode.isEmpty() || cleanDepot.isEmpty() || amount <= 0.0) {

@@ -109,8 +109,9 @@ object SalesSheetParser {
     fun buildSampleCsv(members: List<Member>): String {
         val sb = StringBuilder("\uFEFF")
         sb.append("code,name,TP sales,TP+VAT sales\n")
-        if (members.isNotEmpty()) {
-            for (member in members) {
+        val salesMembers = members.filter { !it.isDistributionMember }
+        if (salesMembers.isNotEmpty()) {
+            for (member in salesMembers) {
                 val fields = listOf(
                     member.code.ifBlank { "" },
                     member.name,

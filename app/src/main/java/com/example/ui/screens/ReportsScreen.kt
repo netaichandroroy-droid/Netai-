@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -82,6 +83,8 @@ import com.example.model.ReportCategory
 import com.example.model.ReportPeriodScope
 import com.example.model.TakaJomaStatus
 import com.example.model.TxType
+import com.example.ui.components.DepotTeamHierarchyCard
+import com.example.ui.components.DepotWiseHierarchySectionHeader
 import com.example.ui.components.GlossyInnerMetricTile
 import com.example.ui.components.GlossyNeonIconOrb
 import com.example.ui.components.GroupedWiseReportSection
@@ -564,7 +567,8 @@ fun ReportsScreen(
             LazyColumn(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxWidth(),
+                    .fillMaxWidth()
+                    .testTag("reports_detail_lazy_column"),
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                 verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
@@ -801,8 +805,21 @@ fun ReportsScreen(
                                 category = ReportCategory.ASM_DEPOT_WISE,
                                 groups = asmDepotGroupsAll,
                                 totals = asmDepotTotals,
-                                embedInFullCard = true
+                                embedInFullCard = true,
+                                showInlineDepotCards = false
                             )
+                        }
+                        if (asmDepotGroupsAll.isNotEmpty()) {
+                            item {
+                                Spacer(modifier = Modifier.height(6.dp))
+                                DepotWiseHierarchySectionHeader()
+                            }
+                            items(
+                                items = asmDepotGroupsAll,
+                                key = { "depot_team_card_${it.key}" }
+                            ) { group ->
+                                DepotTeamHierarchyCard(group = group)
+                            }
                         }
                         item {
                             ExportReportPictureButton(

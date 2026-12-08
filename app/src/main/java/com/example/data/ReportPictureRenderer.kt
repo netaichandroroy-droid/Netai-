@@ -628,31 +628,83 @@ object ReportPictureRenderer {
             ReportPeriodScope.ALL_TIME -> "Period: All Time (All Months)"
         }
         val col2Header = when (category) {
-            ReportCategory.ASM_DEPOT_WISE -> "Depot / ASM"
+            ReportCategory.ASM_DEPOT_WISE -> "Depot / Team / ASM & RSM"
             ReportCategory.ASM_NAME_WISE -> "ASM Name"
             ReportCategory.AM_WISE -> "RSM / RSC / AM Area"
             ReportCategory.REGION_WISE -> "Region / Depot"
             else -> "Name"
         }
-        val rows = groups.mapIndexed { idx, group ->
-            RenderTableRow(
-                sl = (idx + 1).toString().padStart(2, '0'),
-                name = group.title,
-                subLabel = "${group.leaderLabel} • ${group.memberCount} members",
-                tpPlusVat = group.totalTpPlusVat,
-                joma = group.approvedJoma,
-                dues = group.dues
-            )
+        val rows = if (category == ReportCategory.ASM_DEPOT_WISE) {
+            val flattened = mutableListOf<RenderTableRow>()
+            var serial = 1
+            groups.forEach { group ->
+                group.teamMembers.forEach { memberItem ->
+                    val ms = memberItem.summary
+                    val role = memberItem.designation.ifBlank { "Member" }
+                    val areaOrCode = listOfNotNull(
+                        role,
+                        ms.code.takeIf { it.isNotBlank() },
+                        ms.area.takeIf { it.isNotBlank() }
+                    ).joinToString(" • ")
+                    flattened += RenderTableRow(
+                        sl = (serial++).toString().padStart(2, '0'),
+                        name = ms.name,
+                        subLabel = "${group.title} • $areaOrCode",
+                        tpPlusVat = ms.totalSales,
+                        joma = ms.approvedJoma,
+                        dues = ms.dues
+                    )
+                }
+                if (group.mpoMembers.isNotEmpty()) {
+                    flattened += RenderTableRow(
+                        sl = "•",
+                        name = "MPO Total Sales (${group.title})",
+                        subLabel = "MPOs: ${group.mpoMembers.joinToString(", ") { it.summary.name }}",
+                        tpPlusVat = group.mpoTotalSales,
+                        joma = group.mpoMembers.sumOf { it.summary.approvedJoma },
+                        dues = group.mpoMembers.sumOf { it.summary.dues }
+                    )
+                }
+                group.leaderMembers.forEach { leaderItem ->
+                    val ls = leaderItem.summary
+                    val role = leaderItem.designation.ifBlank { "Leader" }
+                    flattened += RenderTableRow(
+                        sl = (serial++).toString().padStart(2, '0'),
+                        name = "${ls.name} [$role]",
+                        subLabel = "${group.title} (Below Team) • Depot Total: ${BanglaFormatters.formatBdt(group.totalTpPlusVat)}",
+                        tpPlusVat = ls.totalSales,
+                        joma = ls.approvedJoma,
+                        dues = ls.dues
+                    )
+                }
+            }
+            flattened
+        } else {
+            groups.mapIndexed { idx, group ->
+                RenderTableRow(
+                    sl = (idx + 1).toString().padStart(2, '0'),
+                    name = group.title,
+                    subLabel = "${group.leaderLabel} • ${group.memberCount} members",
+                    tpPlusVat = group.totalTpPlusVat,
+                    joma = group.approvedJoma,
+                    dues = group.dues
+                )
+            }
         }
         return renderCategorizedReportBitmap(
             context = context,
             title = "Rafiqul Islam • ${category.title}",
             periodText = periodText,
             countLabel = "Total Groups: ${groups.size} • Members: ${totals.memberCount}",
-            tableHeading = "${category.title} Summary",
+            tableHeading = if (category == ReportCategory.ASM_DEPOT_WISE) {
+                "Depot Team (MPO Sales Above, ASM & RSM Below)"
+            } else {
+                "${category.title} Summary"
+            },
             col2Header = col2Header,
             rows = rows,
-            totals = totals
+            totals = totals,
+            maxRows = if (category == ReportCategory.ASM_DEPOT_WISE) 90 else 45
         )
     }
 
@@ -674,9 +726,9 @@ object ReportPictureRenderer {
         col2Header: String,
         salesHeader: String = "TP+VAT sales",
         rows: List<RenderTableRow>,
-        totals: ReportTotals
+        totals: ReportTotals,
+        maxRows: Int = 45
     ): Bitmap {
-        val maxRows = 45
         val shownRows = rows.take(maxRows)
         val headerHeight = 190f
         val statRowHeight = 148f

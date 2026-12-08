@@ -677,6 +677,7 @@ internal fun buildAndroidHydrationPayloadJson(
                 put("isActive", m.isActive)
                 put("passwordHash", m.passwordHash)
                 put("salesAmount", m.salesAmount)
+                put("memberCategory", m.resolvedCategory)
             }
         )
     }

@@ -129,6 +129,7 @@
         "address": { "type": "string" },
         "joiningDate": { "type": "string" },
         "salesAmount": { "type": "number" },
+        "memberCategory": { "type": "string", "enum": ["sales", "distribution"] },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

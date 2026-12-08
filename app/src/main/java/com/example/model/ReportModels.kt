@@ -24,7 +24,7 @@ enum class ReportCategory(
     ASM_DEPOT_WISE(
         title = "ASM Depot Wise Report",
         shortLabel = "ASM Depot",
-        subtitle = "Depot-wise TP+VAT sales, Deposit, Dues, and Total",
+        subtitle = "Depot team sales, MPO names & totals with ASM & RSM below team",
         menuTestTag = "report_menu_asm_depot_wise",
         chipTestTag = "report_chip_asm_depot_wise"
     ),
@@ -105,6 +105,18 @@ data class GroupedReportRow(
         } else {
             0
         }
+
+    val teamMembers: List<MemberReportItem>
+        get() = members.filterNot { ReportAnalyticsCalculator.isDepotLeaderDesignation(it.designation) }
+
+    val mpoMembers: List<MemberReportItem>
+        get() = teamMembers.filter { ReportAnalyticsCalculator.isMpoDesignation(it.designation) }
+
+    val leaderMembers: List<MemberReportItem>
+        get() = members.filter { ReportAnalyticsCalculator.isDepotLeaderDesignation(it.designation) }
+
+    val mpoTotalSales: Double
+        get() = mpoMembers.sumOf { it.summary.totalSales }
 }
 
 data class ReportTotals(
@@ -198,6 +210,12 @@ object ReportAnalyticsCalculator {
     }
 
     fun isRmDesignation(designation: String): Boolean = isRsmDesignation(designation)
+
+    fun isDepotLeaderDesignation(designation: String): Boolean {
+        return isAsmDesignation(designation) ||
+            isRscDesignation(designation) ||
+            isRsmDesignation(designation)
+    }
 
     fun buildScopedMemberItems(
         members: List<Member>,
@@ -329,21 +347,29 @@ object ReportAnalyticsCalculator {
                 .filter { isAsmDesignation(it.designation) }
                 .map { it.summary.name }
                 .distinct()
+            val rscLeaders = groupItems
+                .filter { isRscDesignation(it.designation) }
+                .map { it.summary.name }
+                .distinct()
+            val rsmLeaders = groupItems
+                .filter { isRsmDesignation(it.designation) }
+                .map { it.summary.name }
+                .distinct()
             val areaCount = groupItems
                 .mapNotNull { it.summary.area.trim().takeIf { a -> a.isNotEmpty() } }
                 .distinctBy { it.lowercase() }
                 .size
 
-            val leaderLabel = buildString {
-                if (asmLeaders.isNotEmpty()) {
-                    append("ASM: ${asmLeaders.joinToString(", ")}")
-                    if (areaCount > 0) append(" • ")
-                }
-                if (areaCount > 0) {
-                    append("$areaCount ${if (areaCount == 1) "Area" else "Areas"}")
-                } else if (asmLeaders.isEmpty()) {
-                    append("Depot Consolidated Summary")
-                }
+            val leaderParts = buildList {
+                if (asmLeaders.isNotEmpty()) add("ASM: ${asmLeaders.joinToString(", ")}")
+                if (rscLeaders.isNotEmpty()) add("RSC: ${rscLeaders.joinToString(", ")}")
+                if (rsmLeaders.isNotEmpty()) add("RSM: ${rsmLeaders.joinToString(", ")}")
+                if (areaCount > 0) add("$areaCount ${if (areaCount == 1) "Area" else "Areas"}")
+            }
+            val leaderLabel = if (leaderParts.isNotEmpty()) {
+                leaderParts.joinToString(" • ")
+            } else {
+                "Depot Consolidated Summary"
             }
 
             aggregateGroup(

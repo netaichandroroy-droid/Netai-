@@ -94,7 +94,8 @@ object BackupExporter {
                     "address" to m.address,
                     "joiningDate" to m.joiningDate,
                     "profilePhotoPath" to m.profilePhotoPath,
-                    "salesAmount" to m.salesAmount
+                    "salesAmount" to m.salesAmount,
+                    "memberCategory" to m.resolvedCategory
                 )
             },
             "memberTakaJoma" to memberTakaJoma.map { entry ->
@@ -237,7 +238,10 @@ object BackupExporter {
                     joiningDate = obj.stringValue("joiningDate").trim(),
                     profilePhotoPath = obj.stringValue("profilePhotoPath").trim(),
                     salesAmount = obj.doubleValue("salesAmount", 0.0)
-                        .takeIf { !it.isNaN() && it >= 0.0 } ?: 0.0
+                        .takeIf { !it.isNaN() && it >= 0.0 } ?: 0.0,
+                    memberCategory = Member.normalizeCategory(
+                        obj.stringValue("memberCategory", Member.CATEGORY_SALES)
+                    )
                 )
             }
 

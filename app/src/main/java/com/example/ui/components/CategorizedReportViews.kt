@@ -579,7 +579,8 @@ fun GroupedWiseReportSection(
     category: ReportCategory,
     groups: List<GroupedReportRow>,
     totals: ReportTotals,
-    embedInFullCard: Boolean = false
+    embedInFullCard: Boolean = false,
+    showInlineDepotCards: Boolean = true
 ) {
     var inspectingGroup by remember { mutableStateOf<GroupedReportRow?>(null) }
     val headerIcon = when (category) {
@@ -590,7 +591,7 @@ fun GroupedWiseReportSection(
     }
     val resolvedTitle = category.title
     val col2Header = when (category) {
-        ReportCategory.ASM_DEPOT_WISE -> "Depot / ASM"
+        ReportCategory.ASM_DEPOT_WISE -> "Depot / ASM / RSM"
         ReportCategory.ASM_NAME_WISE -> "ASM Name"
         ReportCategory.AM_WISE -> "Area / Lead"
         else -> "Region / Depot"
@@ -858,6 +859,18 @@ fun GroupedWiseReportSection(
                     }
                 }
             }
+
+            if (category == ReportCategory.ASM_DEPOT_WISE && showInlineDepotCards) {
+                Spacer(modifier = Modifier.height(14.dp))
+                DepotWiseHierarchySectionHeader()
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    groups.forEach { group ->
+                        DepotTeamHierarchyCard(group = group)
+                    }
+                }
+            }
         }
     }
 
@@ -872,33 +885,66 @@ fun GroupedWiseReportSection(
     }
 
     inspectingGroup?.let { group ->
-        AlertDialog(
-            onDismissRequest = { inspectingGroup = null },
-            title = { Text("${group.title} (${group.memberCount} members)") },
-            text = {
-                Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(group.leaderLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
-                    Text("Total TP sales: ${BanglaFormatters.formatBdt(group.totalTpSales)}")
-                    Text("Total TP+VAT sales: ${BanglaFormatters.formatBdt(group.totalTpPlusVat)}", fontWeight = FontWeight.Bold)
-                    Text("Approved Deposits: ${BanglaFormatters.formatBdt(group.approvedJoma)}", color = IncomeEmerald, fontWeight = FontWeight.Bold)
-                    if (group.pendingJoma > 0.0) {
-                        Text("Pending Deposits: ${BanglaFormatters.formatBdt(group.pendingJoma)}", color = NagadAccent)
-                    }
+        GroupBreakdownDialog(
+            group = group,
+            onDismiss = { inspectingGroup = null }
+        )
+    }
+}
+
+@Composable
+fun DepotWiseHierarchySectionHeader() {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            text = "Depot Wise Team, MPO Sales & ASM / RSM Hierarchy",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Text(
+            text = "MPO & team members are shown above; ASM and RSM appear below their team.",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
+private fun GroupBreakdownDialog(
+    group: GroupedReportRow,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("${group.title} (${group.memberCount} members)") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(group.leaderLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                Text("Total TP sales: ${BanglaFormatters.formatBdt(group.totalTpSales)}")
+                Text("Total TP+VAT sales: ${BanglaFormatters.formatBdt(group.totalTpPlusVat)}", fontWeight = FontWeight.Bold)
+                Text("Approved Deposits: ${BanglaFormatters.formatBdt(group.approvedJoma)}", color = IncomeEmerald, fontWeight = FontWeight.Bold)
+                if (group.pendingJoma > 0.0) {
+                    Text("Pending Deposits: ${BanglaFormatters.formatBdt(group.pendingJoma)}", color = NagadAccent)
+                }
+                Text(
+                    text = "Total Dues: ${BanglaFormatters.formatBdt(group.dues)}",
+                    color = if (group.dues > 0.0) ExpenseCrimson else IncomeEmerald,
+                    fontWeight = FontWeight.Bold
+                )
+                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                val teamMembers = group.teamMembers
+                val leaderMembers = group.leaderMembers
+                if (teamMembers.isNotEmpty()) {
                     Text(
-                        text = "Total Dues: ${BanglaFormatters.formatBdt(group.dues)}",
-                        color = if (group.dues > 0.0) ExpenseCrimson else IncomeEmerald,
-                        fontWeight = FontWeight.Bold
-                    )
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-                    Text(
-                        text = "Member Breakdown:",
+                        text = "Team Members & MPO Sales:",
                         style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
                     )
-                    group.members.forEach { memberItem ->
+                    teamMembers.forEach { memberItem ->
                         val ms = memberItem.summary
                         Surface(
                             shape = RoundedCornerShape(8.dp),
@@ -920,7 +966,53 @@ fun GroupedWiseReportSection(
                                     Text(meta, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 Text(
-                                    text = "TP+VAT sales: ${BanglaFormatters.formatBdt(ms.totalSales)} • Deposit: ${BanglaFormatters.formatBdt(ms.approvedJoma)} • Dues: ${BanglaFormatters.formatBdt(ms.dues)}",
+                                    text = "Total Sales: ${BanglaFormatters.formatBdt(ms.totalSales)} • Deposit: ${BanglaFormatters.formatBdt(ms.approvedJoma)} • Dues: ${BanglaFormatters.formatBdt(ms.dues)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+                    if (group.mpoMembers.isNotEmpty()) {
+                        Text(
+                            text = "MPO Total Sales (${group.mpoMembers.size}): ${BanglaFormatters.formatBdt(group.mpoTotalSales)}",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = IncomeEmerald
+                        )
+                    }
+                }
+                if (leaderMembers.isNotEmpty()) {
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                    Text(
+                        text = "ASM & RSM (Below Team):",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = NagadAccent
+                    )
+                    leaderMembers.forEach { leaderItem ->
+                        val ls = leaderItem.summary
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(8.dp)) {
+                                Text(
+                                    text = "${ls.name}${if (leaderItem.designation.isNotBlank()) " [${leaderItem.designation}]" else ""}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                val meta = listOfNotNull(
+                                    ls.code.takeIf { it.isNotBlank() },
+                                    ls.depot.takeIf { it.isNotBlank() },
+                                    ls.area.takeIf { it.isNotBlank() }
+                                ).joinToString(" • ")
+                                if (meta.isNotBlank()) {
+                                    Text(meta, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Text(
+                                    text = "Depot Team Sales: ${BanglaFormatters.formatBdt(group.totalTpPlusVat)} • Own Sales: ${BanglaFormatters.formatBdt(ls.totalSales)}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
@@ -928,13 +1020,332 @@ fun GroupedWiseReportSection(
                         }
                     }
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = { inspectingGroup = null }) {
-                    Text("Close")
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Close")
+            }
+        }
+    )
+}
+
+@Composable
+fun DepotTeamHierarchyCard(
+    group: GroupedReportRow
+) {
+    var showDetailDialog by remember { mutableStateOf(false) }
+    val teamMembers = group.teamMembers
+    val mpoMembers = group.mpoMembers
+    val leaderMembers = group.leaderMembers
+    val mpoOrTeamSales = if (mpoMembers.isNotEmpty()) {
+        group.mpoTotalSales
+    } else {
+        teamMembers.sumOf { it.summary.totalSales }
+    }
+
+    if (showDetailDialog) {
+        GroupBreakdownDialog(
+            group = group,
+            onDismiss = { showDetailDialog = false }
+        )
+    }
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("depot_wise_team_card_${group.key}")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            // Depot Header
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { showDetailDialog = true },
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = group.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "${group.memberCount} members • Deposit ${BanglaFormatters.formatBdt(group.approvedJoma)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        text = BanglaFormatters.formatBdt(group.totalTpPlusVat),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = "Dues: ${BanglaFormatters.formatBdt(group.dues)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (group.dues > 0.0) ExpenseCrimson else IncomeEmerald
+                    )
                 }
             }
-        )
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+
+            // 1. Team Members (MPOs & AMs ABOVE ASM / RSM)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("depot_team_section_${group.key}"),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = "Team Members & MPO Sales",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = NeonCyan
+                )
+                if (teamMembers.isEmpty()) {
+                    Text(
+                        text = "No team members assigned to this depot",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    teamMembers.forEachIndexed { idx, memberItem ->
+                        val ms = memberItem.summary
+                        val roleBadge = memberItem.designation.ifBlank { "Member" }
+                        val meta = listOfNotNull(
+                            ms.code.takeIf { it.isNotBlank() },
+                            ms.area.takeIf { it.isNotBlank() }
+                        ).joinToString(" • ")
+
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color.White.copy(alpha = 0.06f),
+                            border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("depot_team_member_row_${group.key}_${ms.memberId}")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = BanglaFormatters.toBanglaDigits((idx + 1).toString().padStart(2, '0')),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = ms.name,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.8f)
+                                        ) {
+                                            Text(
+                                                text = roleBadge,
+                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                    if (meta.isNotBlank()) {
+                                        Text(
+                                            text = meta,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text(
+                                        text = BanglaFormatters.formatBdt(ms.totalSales),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "Joma ${BanglaFormatters.formatBdt(ms.approvedJoma)}",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                                        color = IncomeEmerald
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // MPO Total Sales Highlight Strip
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = IncomeSurface.copy(alpha = 0.85f),
+                        border = BorderStroke(0.8.dp, IncomeEmerald.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("depot_mpo_total_row_${group.key}")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (mpoMembers.isNotEmpty()) {
+                                        "MPO Total Sales (${mpoMembers.size} MPO)"
+                                    } else {
+                                        "Team Total Sales (${teamMembers.size})"
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = IncomeEmerald
+                                )
+                                if (mpoMembers.isNotEmpty()) {
+                                    Text(
+                                        text = mpoMembers.joinToString(", ") { it.summary.name },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            Text(
+                                text = BanglaFormatters.formatBdt(mpoOrTeamSales),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = IncomeEmerald
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 2. ASM & RSM Leadership Section (STRICTLY BELOW their team members)
+            if (leaderMembers.isNotEmpty()) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("depot_leaders_section_${group.key}"),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "ASM & RSM (Below Team)",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = NagadAccent
+                    )
+                    leaderMembers.forEach { leaderItem ->
+                        val ls = leaderItem.summary
+                        val roleBadge = leaderItem.designation.ifBlank { "Leader" }
+                        val meta = listOfNotNull(
+                            ls.code.takeIf { it.isNotBlank() },
+                            ls.depot.takeIf { it.isNotBlank() },
+                            ls.area.takeIf { it.isNotBlank() }
+                        ).joinToString(" • ")
+
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
+                            border = BorderStroke(0.8.dp, NagadAccent.copy(alpha = 0.40f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("depot_leader_row_${group.key}_${ls.memberId}")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = NagadAccent.copy(alpha = 0.18f)
+                                ) {
+                                    Text(
+                                        text = roleBadge,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = NagadAccent,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = ls.name,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (meta.isNotBlank()) {
+                                        Text(
+                                            text = meta,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text(
+                                        text = "Team ${BanglaFormatters.formatBdt(group.totalTpPlusVat)}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    if (ls.totalSales > 0.0) {
+                                        Text(
+                                            text = "Own: ${BanglaFormatters.formatBdt(ls.totalSales)}",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

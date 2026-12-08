@@ -894,5 +894,362 @@ class MemberAndPaymentStoreTest {
         assertTrue(MemberStore(context).loadAll().isEmpty())
         assertTrue(LocalTransactionStore(context).loadAll().isEmpty())
     }
-}
 
+    @Test
+    fun memberCategory_persistsSalesAndDistributionAcrossStoreAndBackup() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = MemberStore(context)
+        val salesMember = Member(
+            id = "m_sales_1",
+            name = "Kamrul Islam",
+            designation = "MPO",
+            phone = "01711111111",
+            depot = "Rangpur",
+            code = "S-101",
+            salesAmount = 8500.0,
+            memberCategory = Member.CATEGORY_SALES
+        )
+        val distMember = Member(
+            id = "m_dist_1",
+            name = "Sohel Mia",
+            designation = "Driver",
+            phone = "01822222222",
+            depot = "Rangpur",
+            code = "D-201",
+            memberCategory = Member.CATEGORY_DISTRIBUTION
+        )
+        store.saveAll(listOf(salesMember, distMember))
+
+        val loaded = MemberStore(context).loadAll().associateBy { it.id }
+        assertEquals(Member.CATEGORY_SALES, loaded["m_sales_1"]?.resolvedCategory)
+        assertTrue(loaded["m_sales_1"]?.isSalesMember == true)
+        assertFalse(loaded["m_sales_1"]?.isDistributionMember == true)
+        assertEquals(Member.CATEGORY_DISTRIBUTION, loaded["m_dist_1"]?.resolvedCategory)
+        assertTrue(loaded["m_dist_1"]?.isDistributionMember == true)
+
+        val backupJson = com.example.data.BackupExporter.buildFullAppBackupJson(
+            transactions = emptyList(),
+            members = listOf(salesMember, distMember),
+            memberTakaJoma = emptyList(),
+            monthlySales = emptyList(),
+            onlinePaymentConfig = OnlinePaymentStore(context).load(),
+            memberAppDownloadUrl = ""
+        )
+        val parsed = com.example.data.BackupExporter.parseFullAppBackupJson(backupJson).getOrThrow()
+        val parsedById = parsed.members.associateBy { it.id }
+        assertEquals(Member.CATEGORY_SALES, parsedById["m_sales_1"]?.resolvedCategory)
+        assertEquals(Member.CATEGORY_DISTRIBUTION, parsedById["m_dist_1"]?.resolvedCategory)
+    }
+
+    @Test
+    fun daAmRsm_submitMemberTakaJoma_creditsEnteredCodeMemberNotLoggedInCollector() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val txStore = com.example.data.LocalTransactionStore(context)
+        val memberStore = MemberStore(context)
+        val takaJomaStore = MemberTakaJomaStore(context)
+
+        val daMember = Member(
+            id = "m_da",
+            name = "Babul DA",
+            designation = "DA",
+            phone = "01710000001",
+            depot = "Rangpur",
+            code = "DA-01",
+            area = "Sadar",
+            memberCategory = Member.CATEGORY_DISTRIBUTION
+        )
+        val amMember = Member(
+            id = "m_am",
+            name = "Jamal AM",
+            designation = "AM",
+            phone = "01710000002",
+            depot = "Rangpur",
+            code = "AM-01",
+            area = "Sadar"
+        )
+        val rsmMember = Member(
+            id = "m_rsm",
+            name = "Kamrul RSM",
+            designation = "RSM",
+            phone = "01710000003",
+            depot = "Rangpur",
+            code = "RSM-01"
+        )
+        val mpo1 = Member(
+            id = "m_mpo1",
+            name = "Karim MPO",
+            designation = "MPO",
+            phone = "01720000001",
+            depot = "Rangpur",
+            code = "M-101",
+            area = "Sadar"
+        )
+        val mpo2 = Member(
+            id = "m_mpo2",
+            name = "Hasan MPO",
+            designation = "MPO",
+            phone = "01720000002",
+            depot = "Rangpur",
+            code = "M-102",
+            area = "Sadar"
+        )
+        val mpo3 = Member(
+            id = "m_mpo3",
+            name = "Rafiq MPO",
+            designation = "MPO",
+            phone = "01720000003",
+            depot = "Rangpur",
+            code = "M-103",
+            area = "Pirganj"
+        )
+        memberStore.saveAll(listOf(daMember, amMember, rsmMember, mpo1, mpo2, mpo3))
+
+        val adminVm = com.example.ui.LocalHisabViewModel(
+            localStore = txStore,
+            memberStore = memberStore,
+            onlinePaymentStore = OnlinePaymentStore(context),
+            takaJomaStore = takaJomaStore
+        )
+        val daVm = com.example.ui.LocalHisabViewModel(
+            localStore = txStore,
+            memberStore = memberStore,
+            onlinePaymentStore = OnlinePaymentStore(context, ownerScope = "member_m_da"),
+            takaJomaStore = takaJomaStore,
+            ownerUserId = "member_m_da"
+        )
+        val amVm = com.example.ui.LocalHisabViewModel(
+            localStore = txStore,
+            memberStore = memberStore,
+            onlinePaymentStore = OnlinePaymentStore(context, ownerScope = "member_m_am"),
+            takaJomaStore = takaJomaStore,
+            ownerUserId = "member_m_am"
+        )
+        val rsmVm = com.example.ui.LocalHisabViewModel(
+            localStore = txStore,
+            memberStore = memberStore,
+            onlinePaymentStore = OnlinePaymentStore(context, ownerScope = "member_m_rsm"),
+            takaJomaStore = takaJomaStore,
+            ownerUserId = "member_m_rsm"
+        )
+
+        var ok = false
+        daVm.submitMemberTakaJoma(
+            submissionId = "tj_by_da",
+            memberId = daMember.id,
+            name = mpo1.name,
+            code = "m-101",
+            depot = mpo1.depot,
+            bankName = "Cash",
+            amount = 4000.0,
+            date = "2026-11-22",
+            note = "",
+            photoPath = ""
+        ) { ok = it }
+        assertTrue(ok)
+
+        ok = false
+        amVm.submitMemberTakaJoma(
+            submissionId = "tj_by_am",
+            memberId = amMember.id,
+            name = amMember.name,
+            code = "M-102",
+            depot = amMember.depot,
+            bankName = "Cash",
+            amount = 3000.0,
+            date = "2026-11-22",
+            note = "",
+            photoPath = ""
+        ) { ok = it }
+        assertTrue(ok)
+
+        ok = false
+        rsmVm.submitMemberTakaJoma(
+            submissionId = "tj_by_rsm",
+            memberId = rsmMember.id,
+            name = mpo3.name,
+            code = "M-103",
+            depot = mpo3.depot,
+            bankName = "Cash",
+            amount = 5000.0,
+            date = "2026-11-22",
+            note = "",
+            photoPath = ""
+        ) { ok = it }
+        assertTrue(ok)
+
+        ok = false
+        amVm.submitMemberTakaJoma(
+            submissionId = "tj_unlisted",
+            memberId = amMember.id,
+            name = "Unlisted MPO",
+            code = "M-999",
+            depot = "Rangpur",
+            bankName = "Cash",
+            amount = 1500.0,
+            date = "2026-11-22",
+            note = "",
+            photoPath = ""
+        ) { ok = it }
+        assertTrue(ok)
+
+        val saved = takaJomaStore.loadAll().associateBy { it.id }
+        assertEquals("m_mpo1", saved["tj_by_da"]?.memberId)
+        assertEquals("Karim MPO", saved["tj_by_da"]?.name)
+
+        assertEquals("m_mpo2", saved["tj_by_am"]?.memberId)
+        assertEquals("Hasan MPO", saved["tj_by_am"]?.name)
+
+        assertEquals("m_mpo3", saved["tj_by_rsm"]?.memberId)
+        assertEquals("Rafiq MPO", saved["tj_by_rsm"]?.name)
+
+        assertEquals("admin_manual", saved["tj_unlisted"]?.memberId)
+        assertEquals("M-999", saved["tj_unlisted"]?.code)
+
+        // Admin approves all -> only entered code members receive deposits, AM & RSM remain 0
+        saved.values.forEach { adminVm.approveMemberTakaJoma(it) }
+        val summaries = com.example.model.MemberSalesDuesCalculator.buildAllMemberSummaries(
+            members = listOf(daMember, amMember, rsmMember, mpo1, mpo2, mpo3),
+            monthlySales = emptyList(),
+            submissions = takaJomaStore.loadAll()
+        ).associateBy { it.memberId }
+
+        assertEquals(4000.0, summaries["m_mpo1"]?.approvedJoma ?: 0.0, 0.001)
+        assertEquals(3000.0, summaries["m_mpo2"]?.approvedJoma ?: 0.0, 0.001)
+        assertEquals(5000.0, summaries["m_mpo3"]?.approvedJoma ?: 0.0, 0.001)
+        assertEquals(1500.0, summaries["unlinked_CODE:M-999"]?.approvedJoma ?: 0.0, 0.001)
+        assertEquals(0.0, summaries["m_am"]?.approvedJoma ?: 0.0, 0.001)
+        assertEquals(0.0, summaries["m_rsm"]?.approvedJoma ?: 0.0, 0.001)
+    }
+
+    @Test
+    fun anyMember_includingDeliveryManAndDic_submittingMpoCode_reducesMpoDues() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val mpo = Member(
+            id = "m_mpo_due",
+            name = "Karim MPO",
+            designation = "MPO",
+            phone = "01711111111",
+            depot = "Rangpur",
+            code = "M-101",
+            area = "Sadar",
+            salesAmount = 10000.0
+        )
+        val deliveryMan = Member(
+            id = "m_dm_submitter",
+            name = "Rahim Delivery",
+            designation = "Delivery Man",
+            phone = "01722222222",
+            depot = "Rangpur",
+            code = "DM-01",
+            area = "Sadar",
+            memberCategory = Member.CATEGORY_DISTRIBUTION
+        )
+        val dic = Member(
+            id = "m_dic_submitter",
+            name = "Kamal DIC",
+            designation = "DIC",
+            phone = "01733333333",
+            depot = "Rangpur",
+            code = "DIC-01",
+            area = "Sadar",
+            memberCategory = Member.CATEGORY_DISTRIBUTION
+        )
+        val memberStore = MemberStore(context).apply { saveAll(listOf(mpo, deliveryMan, dic)) }
+        val takaJomaStore = MemberTakaJomaStore(context)
+        val salesStore = MonthlySalesStore(context)
+        val txStore = com.example.data.LocalTransactionStore(context)
+
+        val adminVm = com.example.ui.LocalHisabViewModel(
+            localStore = txStore,
+            memberStore = memberStore,
+            onlinePaymentStore = OnlinePaymentStore(context),
+            takaJomaStore = takaJomaStore,
+            monthlySalesStore = salesStore
+        )
+        val dmVm = com.example.ui.LocalHisabViewModel(
+            localStore = txStore,
+            memberStore = memberStore,
+            onlinePaymentStore = OnlinePaymentStore(context, ownerScope = "member_${deliveryMan.id}"),
+            takaJomaStore = takaJomaStore,
+            monthlySalesStore = salesStore,
+            ownerUserId = "member_${deliveryMan.id}"
+        )
+        val dicVm = com.example.ui.LocalHisabViewModel(
+            localStore = txStore,
+            memberStore = memberStore,
+            onlinePaymentStore = OnlinePaymentStore(context, ownerScope = "member_${dic.id}"),
+            takaJomaStore = takaJomaStore,
+            monthlySalesStore = salesStore,
+            ownerUserId = "member_${dic.id}"
+        )
+
+        var ok = false
+        dmVm.submitMemberTakaJoma(
+            submissionId = "tj_by_dm",
+            memberId = deliveryMan.id,
+            name = deliveryMan.name,
+            code = "M-101",
+            depot = "Rangpur",
+            bankName = "Cash",
+            amount = 3500.0,
+            date = "2026-12-01",
+            note = "",
+            photoPath = ""
+        ) { ok = it }
+        assertTrue(ok)
+
+        ok = false
+        dicVm.submitMemberTakaJoma(
+            submissionId = "tj_by_dic",
+            memberId = dic.id,
+            name = dic.name,
+            code = "M-101",
+            depot = "Rangpur",
+            bankName = "Cash",
+            amount = 2500.0,
+            date = "2026-12-01",
+            note = "",
+            photoPath = ""
+        ) { ok = it }
+        assertTrue(ok)
+
+        // Admin also submits an entry with memberId="admin_manual" and code="M-101"
+        ok = false
+        adminVm.submitMemberTakaJoma(
+            submissionId = "tj_by_admin_code",
+            memberId = "admin_manual",
+            name = mpo.name,
+            code = "M-101",
+            depot = "Rangpur",
+            bankName = "Cash",
+            amount = 1000.0,
+            date = "2026-12-01",
+            note = "",
+            photoPath = ""
+        ) { ok = it }
+        assertTrue(ok)
+
+        // Approve DM & DIC submissions
+        takaJomaStore.loadAll()
+            .filter { it.id == "tj_by_dm" || it.id == "tj_by_dic" }
+            .forEach { adminVm.approveMemberTakaJoma(it) }
+
+        val mpoVm = com.example.ui.LocalHisabViewModel(
+            localStore = txStore,
+            memberStore = memberStore,
+            onlinePaymentStore = OnlinePaymentStore(context, ownerScope = "member_${mpo.id}"),
+            takaJomaStore = takaJomaStore,
+            monthlySalesStore = salesStore,
+            ownerUserId = "member_${mpo.id}"
+        )
+        assertEquals(3, mpoVm.takaJomaList.value.size)
+
+        val mpoSummary = com.example.model.MemberSalesDuesCalculator.calculateForMember(
+            member = mpo,
+            monthlySales = emptyList(),
+            submissions = mpoVm.takaJomaList.value
+        )
+        assertEquals(7000.0, mpoSummary.approvedJoma, 0.001)
+        assertEquals(3000.0, mpoSummary.dues, 0.001)
+    }
+}

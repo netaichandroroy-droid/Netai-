@@ -76,7 +76,8 @@ service cloud.firestore {
              (!('email' in data) || (data.email is string && data.email.size() <= 120)) &&
              (!('address' in data) || (data.address is string && data.address.size() <= 250)) &&
              (!('joiningDate' in data) || (data.joiningDate is string && data.joiningDate.size() <= 40)) &&
-             (!('salesAmount' in data) || (data.salesAmount is number && data.salesAmount >= 0 && data.salesAmount <= 1000000000));
+             (!('salesAmount' in data) || (data.salesAmount is number && data.salesAmount >= 0 && data.salesAmount <= 1000000000)) &&
+             (!('memberCategory' in data) || (data.memberCategory in ['sales', 'distribution']));
     }
 
     function isValidTakaJoma(data) {
@@ -206,7 +207,8 @@ service cloud.firestore {
                          incoming().keys().hasOnly([
                            'userId', 'name', 'designation', 'phone', 'depot', 'code', 'area',
                            'active', 'clientCreatedAtMs', 'passwordHash', 'defaultPassword',
-                           'email', 'address', 'joiningDate', 'salesAmount', 'createdAt', 'updatedAt'
+                           'email', 'address', 'joiningDate', 'salesAmount', 'memberCategory',
+                           'createdAt', 'updatedAt'
                          ]) &&
                          isValidMember(incoming()) &&
                          incoming().createdAt is timestamp &&
@@ -224,7 +226,8 @@ service cloud.firestore {
                          incoming().diff(existing()).affectedKeys().hasOnly([
                            'name', 'designation', 'phone', 'depot', 'code', 'area',
                            'active', 'clientCreatedAtMs', 'passwordHash', 'defaultPassword',
-                           'email', 'address', 'joiningDate', 'salesAmount', 'updatedAt'
+                           'email', 'address', 'joiningDate', 'salesAmount', 'memberCategory',
+                           'updatedAt'
                          ]);
 
         allow delete: if isOwner(userId) && isValidId(memberId);

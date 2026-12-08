@@ -1314,6 +1314,7 @@ class CloudAutoSyncRepository(
             "address" to member.address.trim().take(250),
             "joiningDate" to member.joiningDate.trim().take(40),
             "salesAmount" to boundedSales,
+            "memberCategory" to member.resolvedCategory,
             "updatedAt" to FieldValue.serverTimestamp()
         )
         val createMap = updateMap + mapOf(
@@ -1641,7 +1642,8 @@ class CloudAutoSyncRepository(
             address = (data["address"] as? String).orEmpty(),
             joiningDate = (data["joiningDate"] as? String).orEmpty(),
             profilePhotoPath = localPhotoPath,
-            salesAmount = (data["salesAmount"] as? Number)?.toDouble()?.coerceAtLeast(0.0) ?: 0.0
+            salesAmount = (data["salesAmount"] as? Number)?.toDouble()?.coerceAtLeast(0.0) ?: 0.0,
+            memberCategory = Member.normalizeCategory(data["memberCategory"] as? String)
         )
     }
 

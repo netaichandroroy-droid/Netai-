@@ -233,6 +233,67 @@ class ReportAnalyticsUnitTest {
     }
 
     @Test
+    fun `asmDepotWiseReport places ASM and RSM below team members and computes MPO sales`() {
+        val hasanMpo = Member(
+            id = "m_mpo2",
+            name = "Hasan MPO",
+            designation = "MPO",
+            phone = "01711111119",
+            depot = "Dhaka",
+            code = "M-103",
+            area = "Uttara",
+            isActive = true
+        )
+        val asmMember = Member(
+            id = "m_asm1",
+            name = "Tariq ASM",
+            designation = "ASM",
+            phone = "01755555555",
+            depot = "Dhaka",
+            code = "ASM-01",
+            area = "",
+            isActive = true
+        )
+        val rsmMember = Member(
+            id = "m_rsm1",
+            name = "Kamrul RSM",
+            designation = "RSM",
+            phone = "01766666666",
+            depot = "Dhaka",
+            code = "RSM-01",
+            area = "",
+            isActive = true
+        )
+        val extraSale = MonthlySalesRecord("s_mpo2", "2026-11", "M-103", "Hasan MPO", 5_000.0, 5_750.0)
+
+        val rows = ReportAnalyticsCalculator.buildAsmDepotWiseReport(
+            members = listOf(rsmMember, asmMember) + members + hasanMpo,
+            monthlySales = sales + extraSale,
+            submissions = submissions,
+            selectedMonth = "2026-11",
+            periodScope = ReportPeriodScope.SELECTED_MONTH
+        )
+        val dhaka = rows.first { it.title == "Dhaka" }
+        assertTrue(dhaka.leaderLabel.contains("ASM: Tariq ASM"))
+        assertTrue(dhaka.leaderLabel.contains("RSM: Kamrul RSM"))
+
+        // Team members (MPO, AM) must all precede ASM and RSM
+        val designations = dhaka.members.map { it.designation }
+        val lastTeamIdx = designations.indexOfLast {
+            !ReportAnalyticsCalculator.isDepotLeaderDesignation(it)
+        }
+        val asmIdx = designations.indexOfFirst { ReportAnalyticsCalculator.isAsmDesignation(it) }
+        val rsmIdx = designations.indexOfFirst { ReportAnalyticsCalculator.isRsmDesignation(it) }
+        assertTrue(lastTeamIdx >= 0)
+        assertTrue(asmIdx > lastTeamIdx)
+        assertTrue(rsmIdx > asmIdx)
+
+        // MPO names and MPO total sales in Dhaka depot (11_500 + 5_750 = 17_250)
+        assertEquals(listOf("Karim MPO", "Hasan MPO").sorted(), dhaka.mpoMembers.map { it.summary.name }.sorted())
+        assertEquals(17_250.0, dhaka.mpoTotalSales, 0.01)
+    }
+
+    @Test
     fun `asmNameWiseReport supports depot team and direct modes`() {
         val asmMember = Member(
             id = "m5",

@@ -115,6 +115,8 @@ import com.google.android.gms.auth.api.identity.Identity
 import com.google.android.gms.common.api.ApiException
 import com.google.android.gms.common.api.CommonStatusCodes
 import com.example.model.HisabTransaction
+import com.example.model.Member
+import com.example.model.MemberSalesDuesCalculator
 import com.example.model.ReportAnalyticsCalculator
 import com.example.model.ReportCategory
 import com.example.model.TxType
@@ -1267,6 +1269,9 @@ fun HisabMainApp(
                                 aiVoiceState = aiVoiceState,
                                 aiCallCenterState = aiCallCenterState,
                                 onOpenMemberList = { viewModel.openSettingsSubPage(SettingsSubPage.MEMBER_LIST) },
+                                onOpenDistributionMembers = {
+                                    viewModel.openSettingsSubPage(SettingsSubPage.DISTRIBUTION_MEMBERS)
+                                },
                                 onOpenMemberTakaJoma = { viewModel.openSettingsSubPage(SettingsSubPage.MEMBER_TAKA_JOMA) },
                                 onOpenSalesUpload = { viewModel.openSettingsSubPage(SettingsSubPage.SALES_UPLOAD) },
                                 onOpenOnlinePayment = { viewModel.openSettingsSubPage(SettingsSubPage.ONLINE_PAYMENT) },
@@ -1435,13 +1440,66 @@ fun HisabMainApp(
 
                             SettingsSubPage.MEMBER_LIST -> MemberListScreen(
                                 members = members,
-                                onSaveMember = viewModel::saveMember,
+                                onSaveMember = { editingId, name, designation, phone, depot, isActive, email, address, joiningDate, code, area, onComplete ->
+                                    viewModel.saveMember(
+                                        editingId = editingId,
+                                        name = name,
+                                        designation = designation,
+                                        phone = phone,
+                                        depot = depot,
+                                        isActive = isActive,
+                                        email = email,
+                                        address = address,
+                                        joiningDate = joiningDate,
+                                        code = code,
+                                        area = area,
+                                        memberCategory = Member.CATEGORY_SALES,
+                                        onComplete = onComplete
+                                    )
+                                },
                                 onToggleActive = viewModel::toggleMemberActive,
                                 onDeleteMember = viewModel::deleteMember,
                                 onResetPassword = { member -> viewModel.resetMemberPassword(member.id) },
                                 isSaving = controls.isSaving,
                                 externalSaveError = controls.lastSaveError,
-                                isLoading = isFetchingData
+                                isLoading = isFetchingData,
+                                monthlySales = monthlySales,
+                                selectedSalesMonth = controls.salesMonth,
+                                onShiftSalesMonth = viewModel::shiftSalesMonth,
+                                initialCategory = Member.CATEGORY_SALES,
+                                onSaveMemberWithCategory = viewModel::saveMember
+                            )
+
+                            SettingsSubPage.DISTRIBUTION_MEMBERS -> MemberListScreen(
+                                members = members,
+                                onSaveMember = { editingId, name, designation, phone, depot, isActive, email, address, joiningDate, code, area, onComplete ->
+                                    viewModel.saveMember(
+                                        editingId = editingId,
+                                        name = name,
+                                        designation = designation,
+                                        phone = phone,
+                                        depot = depot,
+                                        isActive = isActive,
+                                        email = email,
+                                        address = address,
+                                        joiningDate = joiningDate,
+                                        code = code,
+                                        area = area,
+                                        memberCategory = Member.CATEGORY_DISTRIBUTION,
+                                        onComplete = onComplete
+                                    )
+                                },
+                                onToggleActive = viewModel::toggleMemberActive,
+                                onDeleteMember = viewModel::deleteMember,
+                                onResetPassword = { member -> viewModel.resetMemberPassword(member.id) },
+                                isSaving = controls.isSaving,
+                                externalSaveError = controls.lastSaveError,
+                                isLoading = isFetchingData,
+                                monthlySales = monthlySales,
+                                selectedSalesMonth = controls.salesMonth,
+                                onShiftSalesMonth = viewModel::shiftSalesMonth,
+                                initialCategory = Member.CATEGORY_DISTRIBUTION,
+                                onSaveMemberWithCategory = viewModel::saveMember
                             )
 
                             SettingsSubPage.ONLINE_PAYMENT -> OnlinePaymentScreen(
@@ -1550,8 +1608,27 @@ fun HisabMainApp(
     }
 
     if (showQuickAddMemberSheet) {
+        val quickAddCategory = if (
+            controls.selectedTab == HisabTab.SETTINGS &&
+            controls.settingsSubPage == SettingsSubPage.DISTRIBUTION_MEMBERS
+        ) {
+            Member.CATEGORY_DISTRIBUTION
+        } else {
+            Member.CATEGORY_SALES
+        }
+        val salesPreviewMembers = remember(members, monthlySales) {
+            val summaries = MemberSalesDuesCalculator.buildAllMemberSummaries(
+                members = members,
+                monthlySales = monthlySales,
+                submissions = emptyList()
+            ).associateBy { it.memberId }
+            MemberSalesDuesCalculator.sortMembersByArea(members.filter { !it.isDistributionMember })
+                .map { m -> m.name to (summaries[m.id]?.totalSales ?: m.salesAmount) }
+        }
         MemberEditorModalSheet(
             editingMember = null,
+            initialCategory = quickAddCategory,
+            salesPreviewMembers = salesPreviewMembers,
             isSaving = controls.isSaving,
             externalSaveError = controls.lastSaveError,
             onDismiss = { if (!controls.isSaving) showQuickAddMemberSheet = false },
@@ -1567,7 +1644,26 @@ fun HisabMainApp(
                     address = address,
                     joiningDate = joiningDate,
                     code = code,
-                    area = area
+                    area = area,
+                    memberCategory = quickAddCategory
+                ) { ok ->
+                    if (ok) showQuickAddMemberSheet = false
+                }
+            },
+            onSaveWithCategory = { editingId, code, name, designation, area, phone, depot, isActive, email, address, joiningDate, memberCategory ->
+                viewModel.saveMember(
+                    editingId = editingId,
+                    name = name,
+                    designation = designation,
+                    phone = phone,
+                    depot = depot,
+                    isActive = isActive,
+                    email = email,
+                    address = address,
+                    joiningDate = joiningDate,
+                    code = code,
+                    area = area,
+                    memberCategory = memberCategory
                 ) { ok ->
                     if (ok) showQuickAddMemberSheet = false
                 }
@@ -1867,6 +1963,7 @@ private fun HisabTopAppBar(
         isSettingsSubPage -> when (settingsSubPage) {
             SettingsSubPage.MAIN -> stringResource(R.string.app_name)
             SettingsSubPage.MEMBER_LIST -> "Member List"
+            SettingsSubPage.DISTRIBUTION_MEMBERS -> "Distribution Member"
             SettingsSubPage.ONLINE_PAYMENT -> "Online Payment"
             SettingsSubPage.MEMBER_TAKA_JOMA -> "Member Deposit"
             SettingsSubPage.SALES_UPLOAD -> "Sales Upload"

@@ -344,7 +344,9 @@ object MemberSalesDuesCalculator {
             }
             memberSubs.forEach { matchedSubmissionIds.add(it.id) }
 
-            summaries.add(calculateForMember(member, memberSales, memberSubs))
+            if (!member.isDistributionMember) {
+                summaries.add(calculateForMember(member, memberSales, memberSubs))
+            }
         }
 
         val unmatchedSales = monthlySales.filterNot { it.id in matchedSalesIds }

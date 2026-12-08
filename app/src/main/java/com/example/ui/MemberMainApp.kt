@@ -161,6 +161,9 @@ fun MemberMainApp(
     val snackbarHostState = remember { SnackbarHostState() }
 
     var activeMember by remember(initialMember) { mutableStateOf(initialMember) }
+    var allDirectoryMembers by remember(initialMember.id) {
+        mutableStateOf(memberStore.loadAll())
+    }
     var selectedTab by remember { mutableStateOf(MemberTab.HOME) }
     var showModal by remember { mutableStateOf(false) }
     var modalInitialType by remember { mutableStateOf(TxType.EXPENSE) }
@@ -169,7 +172,11 @@ fun MemberMainApp(
     var activeSuccessSeq by remember { mutableStateOf(0L) }
 
     LaunchedEffect(activeMember.id, selectedTab, cloudSyncState.lastSyncedAtMs) {
-        val latest = withContext(Dispatchers.IO) { memberStore.findById(activeMember.id) }
+        val allMembersSnapshot = withContext(Dispatchers.IO) { memberStore.loadAll() }
+        if (allMembersSnapshot != allDirectoryMembers) {
+            allDirectoryMembers = allMembersSnapshot
+        }
+        val latest = allMembersSnapshot.firstOrNull { it.id == activeMember.id }
         if (latest != null && latest != activeMember) {
             activeMember = latest
         }
@@ -286,6 +293,7 @@ fun MemberMainApp(
                             member = activeMember,
                             submissions = takaJomaList,
                             monthlySales = monthlySales,
+                            allMembers = allDirectoryMembers,
                             selectedSalesMonth = controls.salesMonth,
                             onShiftSalesMonth = viewModel::shiftSalesMonth,
                             onOpenTakaJomaForm = { selectedTab = MemberTab.TAKA_JOMA },
@@ -302,6 +310,7 @@ fun MemberMainApp(
                         MemberTab.TAKA_JOMA -> MemberTakaJomaScreen(
                             submissions = takaJomaList,
                             currentMember = activeMember,
+                            adminMembers = allDirectoryMembers,
                             isAdminMode = false,
                             onSubmit = viewModel::submitMemberTakaJoma,
                             onDeleteSubmission = { /* Members cannot delete */ },

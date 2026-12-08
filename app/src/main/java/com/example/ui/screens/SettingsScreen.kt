@@ -44,6 +44,7 @@ import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.LinkOff
+import androidx.compose.material.icons.outlined.LocalShipping
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.OpenInBrowser
 import androidx.compose.material.icons.outlined.Payments
@@ -153,6 +154,7 @@ fun SettingsScreen(
     aiVoiceState: AiVoiceUiState = AiVoiceUiState(),
     aiCallCenterState: AiCallCenterUiState = AiCallCenterUiState(),
     onOpenMemberList: () -> Unit,
+    onOpenDistributionMembers: () -> Unit = {},
     onOpenMemberTakaJoma: () -> Unit = {},
     onOpenSalesUpload: () -> Unit = {},
     onOpenOnlinePayment: () -> Unit,
@@ -271,15 +273,35 @@ fun SettingsScreen(
                 )
                 Spacer(modifier = Modifier.height(6.dp))
 
+                val salesMemberCount = remember(members) {
+                    members.count { !it.isDistributionMember }
+                }
+                val distributionMemberCount = remember(members) {
+                    members.count { it.isDistributionMember }
+                }
                 SettingsListOptionRow(
                     icon = Icons.Outlined.Groups,
                     title = "Member List",
-                    badgeText = memberCount.toString(),
+                    subtitle = "$salesMemberCount Sales • $memberCount Total",
+                    badgeText = salesMemberCount.toString(),
                     badgeBg = MaterialTheme.colorScheme.primaryContainer,
                     badgeFg = MaterialTheme.colorScheme.primary,
                     iconGlowColor = NeonCyan,
                     onClick = onOpenMemberList,
                     testTag = "settings_member_list_item"
+                )
+                SettingsListDivider()
+
+                SettingsListOptionRow(
+                    icon = Icons.Outlined.LocalShipping,
+                    title = "Distribution Member",
+                    subtitle = "Delivery & distribution team",
+                    badgeText = distributionMemberCount.toString(),
+                    badgeBg = onBg,
+                    badgeFg = onFg,
+                    iconGlowColor = NeonEmerald,
+                    onClick = onOpenDistributionMembers,
+                    testTag = "settings_distribution_members_item"
                 )
                 SettingsListDivider()
 

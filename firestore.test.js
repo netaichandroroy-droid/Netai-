@@ -229,6 +229,7 @@ test("Members: owner create, partial update, list, delete succeed; invalid field
       address: "Dhaka",
       joiningDate: "2026-01-01",
       salesAmount: 12000.0,
+      memberCategory: "sales",
       createdAt: created,
       updatedAt: created,
     })
@@ -239,9 +240,17 @@ test("Members: owner create, partial update, list, delete succeed; invalid field
   await assertSucceeds(
     db.collection(`users/${ALICE_UID}/members`).doc("member_1").update({
       active: false,
+      memberCategory: "distribution",
       passwordHash: UPDATED_HASH,
       defaultPassword: false,
       updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  await assertFails(
+    db.collection(`users/${ALICE_UID}/members`).doc("member_1").update({
+      memberCategory: "invalid_type",
+      updatedAt: new Date(Date.now() - 500),
     })
   );
 
