@@ -112,6 +112,12 @@ class AppLockCredentialStore(context: Context) {
         return DurableLocalVault.putSection(appContext, VAULT_SECTION, obj.toString())
     }
 
+    fun warmUp() {
+        synchronized(storeLock) {
+            ensureInitializedLocked()
+        }
+    }
+
     fun getLoginId(): String {
         synchronized(storeLock) {
             ensureInitializedLocked()

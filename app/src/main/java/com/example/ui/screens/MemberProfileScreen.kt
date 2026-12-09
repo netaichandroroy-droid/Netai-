@@ -78,7 +78,9 @@ fun MemberProfileScreen(
     modifier: Modifier = Modifier
 ) {
     LazyColumn(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .testTag("member_profile_list"),
         contentPadding = PaddingValues(vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(5.dp)
@@ -244,9 +246,9 @@ fun MemberProfileScreen(
                     onClick = onOpenChangePassword,
                     testTag = "member_change_password_button"
                 )
-                ProfileListDivider()
 
                 if (onOpenWebsite != null) {
+                    ProfileListDivider()
                     MemberActionListRow(
                         icon = Icons.Outlined.Language,
                         title = "Open Website Portal",
@@ -257,18 +259,7 @@ fun MemberProfileScreen(
                         onClick = onOpenWebsite,
                         testTag = "member_open_website_button"
                     )
-                    ProfileListDivider()
                 }
-
-                MemberActionListRow(
-                    icon = Icons.AutoMirrored.Filled.Logout,
-                    title = "Log Out",
-                    iconBg = ExpenseSurface,
-                    iconTint = ExpenseCrimson,
-                    titleColor = MaterialTheme.colorScheme.error,
-                    onClick = onLogout,
-                    testTag = "member_logout_button"
-                )
             }
         }
 
@@ -280,6 +271,20 @@ fun MemberProfileScreen(
                 onCompleteUpdate = onCompleteAppUpdate,
                 onOpenUpdateLink = onOpenAppUpdateLink
             )
+        }
+
+        item {
+            SectionPanelCard(modifier = Modifier.fillMaxWidth()) {
+                MemberActionListRow(
+                    icon = Icons.AutoMirrored.Filled.Logout,
+                    title = "Log Out",
+                    iconBg = ExpenseSurface,
+                    iconTint = ExpenseCrimson,
+                    titleColor = MaterialTheme.colorScheme.error,
+                    onClick = onLogout,
+                    testTag = "member_logout_button"
+                )
+            }
         }
     }
 }

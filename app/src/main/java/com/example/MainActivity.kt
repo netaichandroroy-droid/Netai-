@@ -45,16 +45,22 @@ import com.example.auth.switchGoogleCloudAccount
 import com.example.data.AppAutoUpdateController
 import com.example.data.CloudAutoSyncRepository
 import com.example.data.CloudSyncPrefsStore
+import com.example.data.LocalTransactionStore
 import com.example.data.MemberAppLinkStore
 import com.example.data.MemberLoginResult
 import com.example.data.MemberStore
+import com.example.data.MemberTakaJomaStore
+import com.example.data.MonthlySalesStore
+import com.example.data.OnlinePaymentStore
 import com.example.ui.HisabMainApp
 import com.example.ui.MemberMainApp
 import com.example.ui.components.AppUpdateReadyBanner
 import com.example.ui.screens.AppLoginScreen
 import com.example.ui.screens.WebsitePortalScreen
 import com.example.ui.theme.HisabKhataTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
@@ -179,6 +185,19 @@ fun AppContent(
                 },
                 scope = scope
             )
+        }
+    }
+
+    LaunchedEffect(credentialStore, memberStore) {
+        withContext(Dispatchers.IO) {
+            runCatching {
+                credentialStore.warmUp()
+                memberStore.loadAll()
+                LocalTransactionStore(context).loadAll()
+                MemberTakaJomaStore(context).loadAll()
+                MonthlySalesStore(context).loadAll()
+                OnlinePaymentStore(context).load()
+            }
         }
     }
 
@@ -389,7 +408,7 @@ fun AppContent(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        if (isWebsiteMode) {
+        if (isWebsiteMode && activeSession == AppSession.Admin) {
             WebsitePortalScreen(
                 liveWebsiteUrl = websiteUrlOverride.ifBlank {
                     MemberAppLinkStore(context).getEffectiveMemberLink()
@@ -409,33 +428,35 @@ fun AppContent(
                 AppSession.LoggedOut -> {
                     AppLoginScreen(
                         initialLoginId = initialLoginId,
-                        onOpenWebsite = {
-                            websiteUrlOverride = MemberAppLinkStore(context).getEffectiveMemberLink()
-                            websiteMemberCode = initialLoginId.takeIf { it.isNotBlank() }
-                            isWebsiteMode = true
-                        },
+                        onOpenWebsite = null,
                         onLoginAttempt = { loginId, password ->
-                            if (credentialStore.login(loginId, password)) {
-                                activeSession = AppSession.Admin
-                                null
-                            } else {
-                                when (val memberResult = memberStore.verifyMemberLogin(loginId, password)) {
-                                    is MemberLoginResult.Success -> {
-                                        credentialStore.loginAsMember(memberResult.member.id)
-                                        activeSession = AppSession.MemberUser(memberResult.member.id)
-                                        null
-                                    }
+                            val loginOutcome = withContext(Dispatchers.IO) {
+                                if (credentialStore.login(loginId, password)) {
+                                    AppSession.Admin to null
+                                } else {
+                                    when (val memberResult = memberStore.verifyMemberLogin(loginId, password)) {
+                                        is MemberLoginResult.Success -> {
+                                            credentialStore.loginAsMember(memberResult.member.id)
+                                            AppSession.MemberUser(memberResult.member.id) to null
+                                        }
 
-                                    is MemberLoginResult.Inactive -> {
-                                        "Your member account is inactive. Please contact the admin."
-                                    }
+                                        is MemberLoginResult.Inactive -> {
+                                            null to "Your member account is inactive. Please contact the admin."
+                                        }
 
-                                    MemberLoginResult.WrongPassword,
-                                    MemberLoginResult.NotFound -> {
-                                        "Invalid Login ID or password."
+                                        MemberLoginResult.WrongPassword,
+                                        MemberLoginResult.NotFound -> {
+                                            null to "Invalid Login ID or password."
+                                        }
                                     }
                                 }
                             }
+                            val newSession = loginOutcome.first
+                            if (newSession != null) {
+                                isWebsiteMode = false
+                                activeSession = newSession
+                            }
+                            loginOutcome.second
                         }
                     )
                 }
@@ -501,14 +522,7 @@ fun AppContent(
                                 onToggleAutoUpdate = handleToggleAutoUpdate,
                                 onCheckAppUpdate = handleCheckAppUpdate,
                                 onCompleteAppUpdate = handleCompleteAppUpdate,
-                                onOpenAppUpdateLink = handleOpenAppUpdateReleases,
-                                onOpenWebsiteMode = { targetUrl, code ->
-                                    websiteUrlOverride = targetUrl.orEmpty().ifBlank {
-                                        MemberAppLinkStore(context).buildWebsiteLaunchUrl(member.code)
-                                    }
-                                    websiteMemberCode = code?.takeIf { it.isNotBlank() } ?: member.code
-                                    isWebsiteMode = true
-                                }
+                                onOpenAppUpdateLink = handleOpenAppUpdateReleases
                             )
                         }
                     }

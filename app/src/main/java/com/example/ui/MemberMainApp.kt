@@ -116,8 +116,7 @@ fun MemberMainApp(
     onToggleAutoUpdate: (Boolean) -> Unit = {},
     onCheckAppUpdate: () -> Unit = {},
     onCompleteAppUpdate: () -> Unit = {},
-    onOpenAppUpdateLink: (() -> Unit)? = null,
-    onOpenWebsiteMode: ((String?, String?) -> Unit)? = null
+    onOpenAppUpdateLink: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val localStore = remember(context) { LocalTransactionStore(context) }
@@ -228,16 +227,7 @@ fun MemberMainApp(
             topBar = {
                 MemberTopAppBar(
                     member = activeMember,
-                    onProfileClick = { selectedTab = MemberTab.PROFILE },
-                    onOpenWebsiteMode = {
-                        val store = com.example.data.MemberAppLinkStore(context)
-                        val url = store.buildWebsiteLaunchUrl(activeMember.code)
-                        if (onOpenWebsiteMode != null) {
-                            onOpenWebsiteMode(url, activeMember.code)
-                        } else {
-                            com.example.data.MemberAppLinkStore.openUrlSafely(context, url)
-                        }
-                    }
+                    onProfileClick = { selectedTab = MemberTab.PROFILE }
                 )
             },
             bottomBar = {
@@ -335,15 +325,7 @@ fun MemberMainApp(
                             transactionCount = transactions.size,
                             onOpenChangePassword = { showChangePasswordDialog = true },
                             onLogout = onMemberLogout,
-                            onOpenWebsite = {
-                                val store = com.example.data.MemberAppLinkStore(context)
-                                val url = store.buildWebsiteLaunchUrl(activeMember.code)
-                                if (onOpenWebsiteMode != null) {
-                                    onOpenWebsiteMode(url, activeMember.code)
-                                } else {
-                                    com.example.data.MemberAppLinkStore.openUrlSafely(context, url)
-                                }
-                            },
+                            onOpenWebsite = null,
                             appUpdateState = appUpdateState,
                             onToggleAutoUpdate = onToggleAutoUpdate,
                             onCheckAppUpdate = onCheckAppUpdate,
@@ -407,8 +389,7 @@ fun MemberMainApp(
 @Composable
 private fun MemberTopAppBar(
     member: Member,
-    onProfileClick: () -> Unit,
-    onOpenWebsiteMode: () -> Unit = {}
+    onProfileClick: () -> Unit
 ) {
     GlassTopBarContainer {
         Row(
@@ -433,44 +414,6 @@ private fun MemberTopAppBar(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
-            Box(
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .clip(RoundedCornerShape(16.dp))
-                    .clickable(onClick = onOpenWebsiteMode)
-                    .padding(vertical = 4.dp)
-                    .testTag("member_top_website_mode_button"),
-                contentAlignment = Alignment.Center
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = com.example.ui.theme.NeonCyan.copy(alpha = 0.16f),
-                    border = androidx.compose.foundation.BorderStroke(
-                        1.dp,
-                        com.example.ui.theme.NeonCyan.copy(alpha = 0.45f)
-                    )
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Language,
-                            contentDescription = "Open Web Software",
-                            tint = com.example.ui.theme.BrandDeep,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = "Web",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = com.example.ui.theme.BrandDeep,
-                            maxLines = 1
-                        )
-                    }
-                }
-            }
         }
     }
 }

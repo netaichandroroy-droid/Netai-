@@ -56,10 +56,11 @@ class MemberStore(context: Context) {
                 return parsedFromVault
             }
             if (prefsRevision > vaultRevision || (parsedFromPrefs.isNotEmpty() && parsedFromVault.isEmpty() && vaultRevision == 0L)) {
-                DurableLocalVault.putSection(appContext, VAULT_SECTION, rawFromPrefs)
+                val mirrorEntries = linkedMapOf(VAULT_SECTION to rawFromPrefs)
                 if (prefsRevision > 0L) {
-                    DurableLocalVault.putSection(appContext, VAULT_UPDATED_AT_SECTION, prefsRevision.toString())
+                    mirrorEntries[VAULT_UPDATED_AT_SECTION] = prefsRevision.toString()
                 }
+                DurableLocalVault.putSections(appContext, mirrorEntries)
             }
             updateCacheLocked(dirPath, rawFromPrefs, parsedFromPrefs)
             return parsedFromPrefs
@@ -67,10 +68,11 @@ class MemberStore(context: Context) {
 
         if (parsedFromPrefs != null) {
             if (rawFromVault == null) {
-                DurableLocalVault.putSection(appContext, VAULT_SECTION, rawFromPrefs)
+                val mirrorEntries = linkedMapOf(VAULT_SECTION to rawFromPrefs)
                 if (prefsRevision > 0L) {
-                    DurableLocalVault.putSection(appContext, VAULT_UPDATED_AT_SECTION, prefsRevision.toString())
+                    mirrorEntries[VAULT_UPDATED_AT_SECTION] = prefsRevision.toString()
                 }
+                DurableLocalVault.putSections(appContext, mirrorEntries)
             }
             updateCacheLocked(dirPath, rawFromPrefs, parsedFromPrefs)
             return parsedFromPrefs
@@ -189,9 +191,14 @@ class MemberStore(context: Context) {
             .putString(KEY_MEMBERS, json)
             .putLong(KEY_MEMBERS_UPDATED_AT, writeRevision)
             .commit()
-        val vaultJsonOk = DurableLocalVault.putSection(appContext, VAULT_SECTION, json)
-        val vaultRevOk = DurableLocalVault.putSection(appContext, VAULT_UPDATED_AT_SECTION, writeRevision.toString())
-        val ok = prefsOk || (vaultJsonOk && vaultRevOk)
+        val vaultOk = DurableLocalVault.putSections(
+            appContext,
+            mapOf(
+                VAULT_SECTION to json,
+                VAULT_UPDATED_AT_SECTION to writeRevision.toString()
+            )
+        )
+        val ok = prefsOk || vaultOk
         if (ok) {
             updateCacheLocked(dirPath, json, sortedMembers)
         }
@@ -218,11 +225,10 @@ class MemberStore(context: Context) {
                 return MemberLoginResult.WrongPassword
             }
 
-            // Upgrade legacy or pre-migration default-password member so hash stays aligned with code
-            val needsHashSync = matched.passwordHash.isBlank() ||
-                (matched.isDefaultPassword && !PasswordHasher.verifyPassword(rawPassword, matched.passwordHash))
-            if (needsHashSync) {
-                val upgradedHash = PasswordHasher.hashPassword(rawPassword.trim(), minLength = 1)
+            // Upgrade legacy member record that has no stored hash yet
+            if (matched.passwordHash.isBlank()) {
+                val defaultCredential = normalizeCredential(matched.code).ifBlank { rawPassword.trim() }
+                val upgradedHash = PasswordHasher.hashPassword(defaultCredential, minLength = 1)
                 val upgradedMember = matched.copy(passwordHash = upgradedHash, isDefaultPassword = true)
                 saveAllLocked(members.map { if (it.id == matched.id) upgradedMember else it })
                 return MemberLoginResult.Success(upgradedMember)

@@ -51,18 +51,32 @@ object DurableLocalVault {
 
     fun putSection(context: Context, sectionKey: String, rawValue: String): Boolean {
         if (sectionKey.isBlank()) return false
+        return putSections(context, mapOf(sectionKey to rawValue))
+    }
+
+    fun putSections(context: Context, entries: Map<String, String>): Boolean {
+        val validEntries = entries.filterKeys { it.isNotBlank() }
+        if (validEntries.isEmpty()) return false
         val appContext = context.applicationContext
         synchronized(lock) {
             val dirPath = appContext.filesDir.absolutePath
             val root = getOrLoadRootLocked(appContext) ?: JSONObject()
             val sections = root.optJSONObject(KEY_SECTIONS) ?: JSONObject()
-            if (sections.has(sectionKey) && !sections.isNull(sectionKey)) {
-                val existing = runCatching { sections.getString(sectionKey) }.getOrNull()
-                if (existing == rawValue) {
-                    return true
+            var changed = false
+            for ((sectionKey, rawValue) in validEntries) {
+                val existing = if (sections.has(sectionKey) && !sections.isNull(sectionKey)) {
+                    runCatching { sections.getString(sectionKey) }.getOrNull()
+                } else {
+                    null
+                }
+                if (existing != rawValue) {
+                    sections.put(sectionKey, rawValue)
+                    changed = true
                 }
             }
-            sections.put(sectionKey, rawValue)
+            if (!changed) {
+                return true
+            }
             root.put(KEY_VERSION, 1)
             root.put(KEY_UPDATED_AT_MS, System.currentTimeMillis())
             root.put(KEY_SECTIONS, sections)

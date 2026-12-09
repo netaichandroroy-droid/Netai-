@@ -271,9 +271,23 @@ class LocalHisabViewModel(
     private var cachedAppContext: Context? = null
 
     init {
-        lastSyncedDataSignature = computeDomainSignature()
-        refreshAiCallCenterQueue()
-        maybeQueuePendingAutoBackup()
+        if (isAdminSession) {
+            lastSyncedDataSignature = computeDomainSignatureFromLoaded(
+                txs = allTransactions,
+                members = _members.value,
+                takaJomas = _takaJomaList.value,
+                sales = _monthlySales.value
+            )
+            refreshAiCallCenterQueue()
+            maybeQueuePendingAutoBackup()
+        } else {
+            lastSyncedDataSignature = computeDomainSignatureFromLoaded(
+                txs = allTransactions,
+                members = emptyList(),
+                takaJomas = _takaJomaList.value,
+                sales = _monthlySales.value
+            )
+        }
         attachCloudSyncRepository(cloudSyncRepository)
     }
 

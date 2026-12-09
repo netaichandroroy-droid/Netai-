@@ -5,6 +5,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -474,32 +475,26 @@ class MainActivityLaunchTest {
     }
 
     @Test
-    fun `website portal actions appear on login screen and admin settings`() {
+    fun `website portal actions appear ONLY in admin mode and stay hidden on login and member screens`() {
         ActivityScenario.launch(MainActivity::class.java).use {
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("app_login_mode_website").assertDoesNotExist()
             composeRule.onNodeWithTag("app_login_mode_mobile").assertDoesNotExist()
-            composeRule.onNodeWithTag("app_login_website_button")
+            composeRule.onNodeWithTag("app_login_website_button").assertDoesNotExist()
+
+            // Sign in as Admin right from the login screen and verify Admin Home opens cleanly
+            composeRule.onNodeWithTag("app_login_id_input").performTextInput("rangpur")
+            composeRule.onNodeWithTag("app_login_password_input").performTextInput("rangpur")
+            composeRule.onNodeWithTag("app_login_submit_button")
                 .performScrollTo()
-                .assertIsDisplayed()
                 .performClick()
-            composeRule.waitForIdle()
 
-            composeRule.onNodeWithTag("website_portal_screen").assertIsDisplayed()
-            composeRule.onNodeWithTag("website_desktop_mode_button").assertIsDisplayed()
-            composeRule.onNodeWithTag("website_switch_mobile_button")
-                .assertIsDisplayed()
-                .performClick()
-            composeRule.waitForIdle()
+            composeRule.waitUntil(timeoutMillis = 8_000) {
+                composeRule.onAllNodes(hasTestTag("top_header_website_mode_button"))
+                    .fetchSemanticsNodes()
+                    .isNotEmpty()
+            }
 
-            composeRule.onNodeWithTag("app_login_website_button")
-                .performScrollTo()
-                .assertIsDisplayed()
-        }
-
-        AppLockCredentialStore(context).login("rangpur", "rangpur")
-        ActivityScenario.launch(MainActivity::class.java).use {
-            composeRule.waitForIdle()
             composeRule.onNodeWithTag("top_header_website_mode_button")
                 .assertIsDisplayed()
                 .performClick()
@@ -1075,6 +1070,71 @@ class MainActivityLaunchTest {
         val saved = MemberTakaJomaStore(context).loadAll()
         assertTrue(saved.any { it.memberId == "m_mpo_target" && it.code == "M-101" && it.amount == 4000.0 })
         assertTrue(saved.none { it.memberId == "m_dic_user" })
+    }
+
+    @Test
+    fun `member login opens home directly, hides website view, and places logout at bottom of profile`() {
+        MemberStore(context).saveAll(
+            listOf(
+                Member(
+                    id = "m_login_fast",
+                    name = "Fast Member",
+                    designation = "MPO",
+                    phone = "01733334444",
+                    depot = "Rangpur",
+                    code = "F-101",
+                    passwordHash = PasswordHasher.hashPassword("F-101", minLength = 1),
+                    isDefaultPassword = true,
+                    isActive = true
+                )
+            )
+        )
+
+        ActivityScenario.launch(MainActivity::class.java).use {
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("app_login_website_button").assertDoesNotExist()
+
+            composeRule.onNodeWithTag("app_login_id_input").performTextInput("F-101")
+            composeRule.onNodeWithTag("app_login_password_input").performTextInput("F-101")
+            composeRule.onNodeWithTag("app_login_submit_button")
+                .performScrollTo()
+                .performClick()
+
+            composeRule.waitUntil(timeoutMillis = 8_000) {
+                composeRule.onAllNodes(hasTestTag("member_home_hero_card"))
+                    .fetchSemanticsNodes()
+                    .isNotEmpty()
+            }
+
+            // No website option in Member top bar
+            composeRule.onNodeWithTag("member_top_website_mode_button").assertDoesNotExist()
+            composeRule.onNodeWithTag("top_header_website_mode_button").assertDoesNotExist()
+
+            // Navigate to Member Profile -> verify no website option and Log Out is below AppAutoUpdateCard
+            composeRule.onNodeWithTag("member_nav_profile").performClick()
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithTag("member_open_website_button").assertDoesNotExist()
+
+            composeRule.onNodeWithTag("member_profile_list")
+                .performScrollToNode(hasTestTag("app_auto_update_card"))
+            composeRule.onNodeWithTag("app_auto_update_card").assertIsDisplayed()
+
+            composeRule.onNodeWithTag("member_profile_list")
+                .performScrollToNode(hasTestTag("member_logout_button"))
+            composeRule.onNodeWithTag("member_logout_button").assertIsDisplayed()
+            val autoUpdateBottom = composeRule.onNodeWithTag("app_auto_update_card")
+                .getUnclippedBoundsInRoot().bottom
+            val logoutTop = composeRule.onNodeWithTag("member_logout_button")
+                .getUnclippedBoundsInRoot().top
+
+            assertTrue("Log Out should sit below AppAutoUpdateCard at the bottom", logoutTop >= autoUpdateBottom)
+
+            composeRule.onNodeWithTag("member_logout_button").performClick()
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithTag("app_login_id_input").assertIsDisplayed()
+        }
     }
 }
 

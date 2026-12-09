@@ -46,7 +46,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -86,22 +88,38 @@ import com.example.ui.theme.NeonCyan
 
 @Composable
 fun AppLoginScreen(
-    onLoginAttempt: (loginId: String, password: String) -> String?,
+    onLoginAttempt: suspend (loginId: String, password: String) -> String?,
     initialLoginId: String = "",
     onOpenWebsite: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val scope = rememberCoroutineScope()
     var loginId by remember(initialLoginId) { mutableStateOf(initialLoginId) }
     var password by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var isSubmitting by remember { mutableStateOf(false) }
 
     fun submitLogin() {
+        if (isSubmitting) return
         if (loginId.isBlank() || password.isEmpty()) {
             errorMessage = "Please enter your Login ID and password."
             return
         }
-        errorMessage = onLoginAttempt(loginId, password)
+        isSubmitting = true
+        errorMessage = null
+        val submittedId = loginId
+        val submittedPassword = password
+        scope.launch {
+            val resultError = try {
+                onLoginAttempt(submittedId, submittedPassword)
+            } finally {
+                isSubmitting = false
+            }
+            if (!resultError.isNullOrBlank()) {
+                errorMessage = resultError
+            }
+        }
     }
 
     Box(
@@ -226,6 +244,7 @@ fun AppLoginScreen(
 
                 Button(
                     onClick = { submitLogin() },
+                    enabled = !isSubmitting,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(50.dp)
@@ -244,7 +263,7 @@ fun AppLoginScreen(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Sign In",
+                        text = if (isSubmitting) "Signing In..." else "Sign In",
                         style = MaterialTheme.typography.labelLarge
                     )
                 }
