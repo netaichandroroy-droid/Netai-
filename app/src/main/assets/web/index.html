@@ -171,6 +171,31 @@
           </div>
         </div>
 
+        <div id="distributionTeamCard" class="glass-card hidden">
+          <div class="section-head">
+            <h3>Distribution Team &amp; DA 2% Area Commission</h3>
+            <span id="distributionTotalBadge" class="pill pill-gold">2%: ৳0</span>
+          </div>
+          <p class="muted-note">
+            Distribution members are excluded from the Sales &amp; Dues sheet. DA / Delivery Man view their Area MPO TP+VAT sales and 2% commission.
+          </p>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th>Role</th>
+                  <th>Code</th>
+                  <th>Area / Depot</th>
+                  <th class="num">Area MPO Sales</th>
+                  <th class="num">DA 2%</th>
+                </tr>
+              </thead>
+              <tbody id="distributionTeamBody"></tbody>
+            </table>
+          </div>
+        </div>
+
         <div id="adminAddMemberCard" class="glass-card hidden">
           <div class="section-head">
             <h3>Add Team Member</h3>
@@ -182,12 +207,23 @@
               <input id="memberNameInput" type="text" maxlength="80" placeholder="e.g. Rahim Uddin" required />
             </div>
             <div class="field">
+              <label for="memberCategoryInput">Category</label>
+              <select id="memberCategoryInput">
+                <option value="sales">Sales</option>
+                <option value="distribution">Distribution</option>
+              </select>
+            </div>
+            <div class="field">
               <label for="memberRoleInput">Designation</label>
               <select id="memberRoleInput">
                 <option value="MPO">MPO</option>
                 <option value="AM">AM</option>
                 <option value="ASM">ASM</option>
                 <option value="RSM">RSM</option>
+                <option value="DA">DA (Delivery Man)</option>
+                <option value="Delivery Man">Delivery Man</option>
+                <option value="DIC">DIC</option>
+                <option value="Asst: DIC">Asst: DIC</option>
                 <option value="SR">SR</option>
               </select>
             </div>

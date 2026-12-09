@@ -1,18 +1,19 @@
-const CACHE_NAME = "rangpur-depot-web-v2";
+const CACHE_NAME = "rangpur-depot-web-v3";
 const CORE_ASSETS = [
-  "./",
   "./index.html",
   "./styles.css",
   "./app.js",
   "./manifest.webmanifest",
   "./icon-192.png",
-  "./icon-512.png",
-  "./404.html"
+  "./icon-512.png"
 ];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(CORE_ASSETS)).then(() => self.skipWaiting())
+    caches.open(CACHE_NAME)
+      .then((cache) => cache.addAll(CORE_ASSETS))
+      .then(() => self.skipWaiting())
+      .catch(() => self.skipWaiting())
   );
 });
 

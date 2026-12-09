@@ -286,7 +286,10 @@ fun WebsitePortalScreen(
                                     val baseUa = defaultUserAgent ?: wv.settings.userAgentString
                                     wv.settings.userAgentString = if (nextDesktop) DESKTOP_WEB_USER_AGENT else baseUa
                                     val host = runCatching { wv.url?.toUri()?.host?.lowercase() }.getOrNull().orEmpty()
-                                    if (host == LOCAL_WEB_HOST || host == "netaichandroroy-droid.github.io") {
+                                    if (host == LOCAL_WEB_HOST ||
+                                        host == "netaichandroroy-droid.github.io" ||
+                                        (resolvedLiveHost.isNotEmpty() && host == resolvedLiveHost)
+                                    ) {
                                         val mode = if (nextDesktop) "website" else "mobile"
                                         wv.evaluateJavascript(
                                             "window.__hisabSetLayoutMode && window.__hisabSetLayoutMode('$mode');",
