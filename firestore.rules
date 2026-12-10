@@ -122,7 +122,7 @@ service cloud.firestore {
                 data.keys().hasAll(['userId', 'downloadUrl', 'createdAt', 'updatedAt']) &&
                 data.keys().hasOnly(['userId', 'downloadUrl', 'createdAt', 'updatedAt']) &&
                 data.downloadUrl is string && data.downloadUrl.size() <= 500 &&
-                (data.downloadUrl.size() == 0 || data.downloadUrl.matches('^https?://.*'))) ||
+                (data.downloadUrl.size() == 0 || data.downloadUrl.lower().matches('^https?://.*'))) ||
                (configId == 'admin_auth' &&
                 data.keys().hasAll(['userId', 'loginId', 'passwordHash', 'defaultPassword', 'createdAt', 'updatedAt']) &&
                 data.keys().hasOnly(['userId', 'loginId', 'passwordHash', 'defaultPassword', 'createdAt', 'updatedAt']) &&

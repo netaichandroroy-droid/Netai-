@@ -76,80 +76,135 @@ jobs:
             echo "Wrote app/google-services.json from secrets.GOOGLE_SERVICES_JSON_BASE64."
           fi
 
-          if [ ! -f app/google-services.json ]; then
-            EFFECTIVE_API_KEY="${FIREBASE_API_KEY:-${GOOGLE_API_KEY:-$GEMINI_API_KEY}}"
-            export EFFECTIVE_API_KEY
-            if [ -n "$EFFECTIVE_API_KEY" ]; then
-              python3 - <<'PY'
-          import json, os
-          api_key = os.environ.get("EFFECTIVE_API_KEY", "").strip()
-          payload = {
-              "project_info": {
-                  "project_number": "634436296331",
-                  "project_id": "gen-lang-client-0295774042",
-                  "storage_bucket": "gen-lang-client-0295774042.firebasestorage.app"
-              },
-              "client": [
-                  {
-                      "client_info": {
-                          "mobilesdk_app_id": "1:634436296331:android:5f746335c0f3b1e577be8e",
-                          "android_client_info": {
-                              "package_name": "com.aistudio.hisabkhata.rkxmzp"
-                          }
+          EFFECTIVE_API_KEY="${FIREBASE_API_KEY:-${GOOGLE_API_KEY:-$GEMINI_API_KEY}}"
+          export EFFECTIVE_API_KEY
+          python3 - <<'PY'
+          import base64, glob, json, os, re
+
+          target_pkg = "com.aistudio.hisabkhata.rkxmzp"
+          gs_path = "app/google-services.json"
+
+          def has_target_client(path: str) -> bool:
+              if not os.path.isfile(path):
+                  return False
+              try:
+                  with open(path, "r", encoding="utf-8") as f:
+                      data = json.load(f)
+                  clients = data.get("client") or []
+                  return any(
+                      (c.get("client_info") or {})
+                      .get("android_client_info", {})
+                      .get("package_name") == target_pkg
+                      and (c.get("api_key") or [{}])[0].get("current_key")
+                      for c in clients
+                  )
+              except Exception:
+                  return False
+
+          if has_target_client(gs_path):
+              print("Using existing app/google-services.json with target Android client.")
+          else:
+              api_key = os.environ.get("EFFECTIVE_API_KEY", "").strip()
+              project_id = "gen-lang-client-0295774042"
+              project_number = "634436296331"
+              storage_bucket = "gen-lang-client-0295774042.firebasestorage.app"
+
+              def extract_from_text(text: str) -> str:
+                  m = re.search(r"apiKey\s*:\s*atob\(\s*['\"]([A-Za-z0-9+/=]+)['\"]\s*\)", text)
+                  if m:
+                      return base64.b64decode(m.group(1)).decode("utf-8").strip()
+                  m2 = re.search(r"apiKey\s*:\s*['\"]([^'\"]+)['\"]", text)
+                  if m2 and len(m2.group(1).strip()) > 15:
+                      return m2.group(1).strip()
+                  return ""
+
+              if not api_key and os.path.isfile("web/src/services/cloudSync.ts"):
+                  with open("web/src/services/cloudSync.ts", "r", encoding="utf-8") as f:
+                      ts_src = f.read()
+                  api_key = extract_from_text(ts_src)
+                  m_proj = re.search(r"projectId\s*:\s*['\"]([^'\"]+)['\"]", ts_src)
+                  if m_proj:
+                      project_id = m_proj.group(1).strip()
+                  m_bucket = re.search(r"storageBucket\s*:\s*['\"]([^'\"]+)['\"]", ts_src)
+                  if m_bucket:
+                      storage_bucket = m_bucket.group(1).strip()
+                  m_sender = re.search(r"messagingSenderId\s*:\s*['\"]([0-9]+)['\"]", ts_src)
+                  if m_sender:
+                      project_number = m_sender.group(1).strip()
+
+              if not api_key:
+                  for js_path in sorted(glob.glob("docs/assets/*.js") + glob.glob("app/src/main/assets/web/assets/*.js")):
+                      try:
+                          with open(js_path, "r", encoding="utf-8", errors="ignore") as f:
+                              js_src = f.read()
+                          if "gen-lang-client-0295774042" in js_src:
+                              api_key = extract_from_text(js_src)
+                              if api_key:
+                                  break
+                      except Exception:
+                          pass
+
+              if api_key:
+                  payload = {
+                      "project_info": {
+                          "project_number": project_number,
+                          "project_id": project_id,
+                          "storage_bucket": storage_bucket,
                       },
-                      "oauth_client": [
+                      "client": [
                           {
-                              "client_id": "634436296331-d3fd9bnd12fdgc3kd32246iki9vr33nk.apps.googleusercontent.com",
-                              "client_type": 1,
-                              "android_info": {
-                                  "package_name": "com.aistudio.hisabkhata.rkxmzp",
-                                  "certificate_hash": "14e5a1119d400107c447012e58a251c1df879df5"
-                              }
-                          },
-                          {
-                              "client_id": "634436296331-hu5a4n63i6lgrqtn04pufh91b58jum9l.apps.googleusercontent.com",
-                              "client_type": 1,
-                              "android_info": {
-                                  "package_name": "com.aistudio.hisabkhata.rkxmzp",
-                                  "certificate_hash": "d53eb5bfd3cabf4819b27f33f073651bcc249526"
-                              }
-                          },
-                          {
-                              "client_id": "634436296331-2rj0kujdmlo1ch13165jb9hbqqpogl1v.apps.googleusercontent.com",
-                              "client_type": 3
-                          }
-                      ],
-                      "api_key": [{"current_key": api_key}],
-                      "services": {
-                          "appinvite_service": {
-                              "other_platform_oauth_client": [
+                              "client_info": {
+                                  "mobilesdk_app_id": f"1:{project_number}:android:5f746335c0f3b1e577be8e",
+                                  "android_client_info": {
+                                      "package_name": target_pkg
+                                  },
+                              },
+                              "oauth_client": [
+                                  {
+                                      "client_id": "634436296331-d3fd9bnd12fdgc3kd32246iki9vr33nk.apps.googleusercontent.com",
+                                      "client_type": 1,
+                                      "android_info": {
+                                          "package_name": target_pkg,
+                                          "certificate_hash": "14e5a1119d400107c447012e58a251c1df879df5",
+                                      },
+                                  },
+                                  {
+                                      "client_id": "634436296331-hu5a4n63i6lgrqtn04pufh91b58jum9l.apps.googleusercontent.com",
+                                      "client_type": 1,
+                                      "android_info": {
+                                          "package_name": target_pkg,
+                                          "certificate_hash": "d53eb5bfd3cabf4819b27f33f073651bcc249526",
+                                      },
+                                  },
                                   {
                                       "client_id": "634436296331-2rj0kujdmlo1ch13165jb9hbqqpogl1v.apps.googleusercontent.com",
-                                      "client_type": 3
+                                      "client_type": 3,
+                                  },
+                              ],
+                              "api_key": [{"current_key": api_key}],
+                              "services": {
+                                  "appinvite_service": {
+                                      "other_platform_oauth_client": [
+                                          {
+                                              "client_id": "634436296331-2rj0kujdmlo1ch13165jb9hbqqpogl1v.apps.googleusercontent.com",
+                                              "client_type": 3,
+                                          }
+                                      ]
                                   }
-                              ]
+                              },
                           }
-                      }
+                      ],
+                      "configuration_version": "1",
                   }
-              ],
-              "configuration_version": "1"
-          }
-          with open("app/google-services.json", "w", encoding="utf-8") as f:
-              json.dump(payload, f, indent=2)
-          print("Generated app/google-services.json from GitHub Secrets.")
+                  os.makedirs(os.path.dirname(gs_path), exist_ok=True)
+                  with open(gs_path, "w", encoding="utf-8") as f:
+                      json.dump(payload, f, indent=2)
+                  print("Generated app/google-services.json for CI APK build.")
+              else:
+                  print("ERROR: Could not resolve Firebase config for app/google-services.json.")
+                  raise SystemExit(1)
           PY
-            fi
-          fi
 
-          if [ ! -f app/google-services.json ]; then
-            echo "::warning::app/google-services.json is not present and no GOOGLE_SERVICES_JSON or FIREBASE_API_KEY secret is set. Building APK with local storage & JSON backup enabled; add FIREBASE_API_KEY or GOOGLE_SERVICES_JSON in GitHub Repo Settings -> Secrets -> Actions if you also want Google Cloud Sync inside GitHub-built APKs."
-            {
-              echo "### APK Built in Local-First Mode"
-              echo "The APK builds cleanly and all local features (Login, Depot Hisab, Members, Report, Website Portal, JSON Backup/Restore) work normally."
-              echo ""
-              echo "Optional: To enable Google Sign-In / Cloud Sync in GitHub-built APKs, add **FIREBASE_API_KEY** or **GOOGLE_SERVICES_JSON** under **Settings -> Secrets and variables -> Actions**."
-            } >> "$GITHUB_STEP_SUMMARY"
-          fi
           if [ ! -f .env.example ]; then
             echo "# Secrets Gradle Plugin defaults" > .env.example
           fi
@@ -160,7 +215,7 @@ jobs:
       - name: Generate Debug Keystore
         run: |
           if [ -f debug.keystore.base64 ]; then
-            base64 -d debug.keystore.base64 > debug.keystore
+            tr -d '[:space:]' < debug.keystore.base64 | base64 -d > debug.keystore
           elif [ ! -f debug.keystore ]; then
             keytool -genkeypair -v \
               -keystore debug.keystore \
@@ -199,13 +254,23 @@ jobs:
       - name: Build Debug APK
         run: gradle assembleDebug --no-daemon --stacktrace
 
-      - name: Prepare Release APK
+      - name: Verify Google Sign-In Resources & Prepare Release APK
         run: |
           APK_SOURCE=$(find app/build/outputs/apk/debug -maxdepth 1 -name "*.apk" | head -n 1)
           if [ -z "$APK_SOURCE" ]; then
             echo "Debug APK not found!"
             exit 1
           fi
+          APK_SOURCE="$APK_SOURCE" python3 - <<'PY'
+          import os, zipfile
+          apk = os.environ["APK_SOURCE"]
+          with zipfile.ZipFile(apk, "r") as z:
+              arsc = z.read("resources.arsc")
+          assert b"google_app_id" in arsc, "Missing google_app_id in APK resources.arsc"
+          assert b"default_web_client_id" in arsc, "Missing default_web_client_id in APK resources.arsc"
+          assert b"1:634436296331:android:5f746335c0f3b1e577be8e" in arsc, "Missing Android mobilesdk_app_id in APK resources.arsc"
+          print("Verified Google Sign-In & Firebase resources inside APK:", apk)
+          PY
           mkdir -p release_assets
           RELEASE_APK="release_assets/Rafiqul-Islam-v${APP_VERSION_NAME}-b${APP_VERSION_CODE}.apk"
           cp "$APK_SOURCE" "$RELEASE_APK"

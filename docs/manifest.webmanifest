@@ -1,13 +1,13 @@
 {
   "name": "Rafiqul Islam — RANGPUR DEPOT",
   "short_name": "Rafiqul Islam",
-  "description": "RANGPUR DEPOT team hierarchy, ledger, Taka Joma, monthly sales, and companion mobile web app.",
+  "description": "RANGPUR DEPOT web software and mobile PWA for team hierarchy, sales, Taka Joma deposits, dues, reports, and Android cloud sync.",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait-primary",
-  "background_color": "#050b18",
-  "theme_color": "#060d1b",
+  "background_color": "#070E1A",
+  "theme_color": "#070E1A",
   "icons": [
     {
       "src": "./icon-192.png",

@@ -12,6 +12,7 @@ import com.example.data.CloudAutoSyncRepository
 import com.example.data.CloudSyncPrefsStore
 import com.example.data.FirestoreErrorCategory
 import com.example.data.LocalTransactionStore
+import com.example.data.MemberAppLinkStore
 import com.example.data.MemberStore
 import com.example.data.MemberTakaJomaStore
 import com.example.data.MonthlySalesStore
@@ -616,5 +617,32 @@ class PersistenceRepairTest {
         assertFalse(recovered.hasSavedGoogleSession())
         assertTrue(recovered.isExplicitGoogleSignOut())
         assertEquals("", recovered.getSavedGoogleEmail())
+    }
+
+    @Test
+    fun memberAppLinkStore_normalizesHttpSchemeCase_andClassifyErrorIncludesFailingPathHint() {
+        assertEquals(
+            "https://Example.COM/App",
+            MemberAppLinkStore.normalizeHttpScheme("HTTPS://Example.COM/App")
+        )
+        assertEquals(
+            "http://example.com/portal",
+            MemberAppLinkStore.normalizeHttpScheme("HTTP://example.com/portal")
+        )
+
+        val linkStore = MemberAppLinkStore(context)
+        val saved = linkStore.saveDownloadUrl("HTTP://example.com/member-portal")
+        assertTrue(saved.isSuccess)
+        assertEquals("http://example.com/member-portal", saved.getOrNull())
+        assertEquals("http://example.com/member-portal", linkStore.getDownloadUrl())
+
+        val permWithPath = classifyFirestoreError(
+            FirebaseFirestoreException("denied", FirebaseFirestoreException.Code.PERMISSION_DENIED),
+            path = "users/u1/appConfig/member_app_link"
+        )
+        assertEquals(FirestoreErrorCategory.PERMISSION_DENIED, permWithPath.category)
+        assertEquals("PERMISSION_DENIED", permWithPath.codeLabel)
+        assertTrue(permWithPath.userMessage.contains("PERMISSION_DENIED"))
+        assertTrue(permWithPath.userMessage.contains("appConfig/member_app_link"))
     }
 }

@@ -38,17 +38,28 @@ data class ClassifiedFirestoreError(
     val isRetryableOffline: Boolean
 )
 
-fun classifyFirestoreError(exception: Throwable): ClassifiedFirestoreError {
+fun classifyFirestoreError(
+    exception: Throwable,
+    path: String? = null
+): ClassifiedFirestoreError {
     val causes = generateSequence(exception) { it.cause }.toList()
     val firestoreException = causes.filterIsInstance<FirebaseFirestoreException>().firstOrNull()
     if (firestoreException != null) {
         return when (firestoreException.code) {
-            FirebaseFirestoreException.Code.PERMISSION_DENIED -> ClassifiedFirestoreError(
-                category = FirestoreErrorCategory.PERMISSION_DENIED,
-                codeLabel = "PERMISSION_DENIED",
-                userMessage = "PERMISSION_DENIED: Cloud permission denied or mismatched account UID. Please sign in with your Google account.",
-                isRetryableOffline = false
-            )
+            FirebaseFirestoreException.Code.PERMISSION_DENIED -> {
+                val scopeHint = path?.split('/')
+                    ?.takeLast(2)
+                    ?.joinToString("/")
+                    ?.takeIf { it.isNotBlank() && !it.startsWith("users/") }
+                    ?.let { " ($it)" }
+                    .orEmpty()
+                ClassifiedFirestoreError(
+                    category = FirestoreErrorCategory.PERMISSION_DENIED,
+                    codeLabel = "PERMISSION_DENIED",
+                    userMessage = "PERMISSION_DENIED$scopeHint: Cloud permission denied or mismatched account UID. Please sign in with your Google account.",
+                    isRetryableOffline = false
+                )
+            }
             FirebaseFirestoreException.Code.UNAUTHENTICATED -> ClassifiedFirestoreError(
                 category = FirestoreErrorCategory.UNAUTHENTICATED,
                 codeLabel = "UNAUTHENTICATED",

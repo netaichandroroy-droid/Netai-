@@ -22,12 +22,13 @@ class MemberAppLinkStore(context: Context) {
             } else {
                 ""
             }
-            if (fromPrefs.isNotEmpty() && !isBlockedPreviewUrl(fromPrefs)) return fromPrefs
+            if (fromPrefs.isNotEmpty() && !isBlockedPreviewUrl(fromPrefs)) return normalizeHttpScheme(fromPrefs)
             if (!prefs.contains(KEY_DOWNLOAD_URL)) {
                 val fromVault = DurableLocalVault.getSection(appContext, VAULT_SECTION)?.trim().orEmpty()
                 if (fromVault.isNotEmpty() && !isBlockedPreviewUrl(fromVault)) {
-                    prefs.edit(commit = true) { putString(KEY_DOWNLOAD_URL, fromVault) }
-                    return fromVault
+                    val normalizedVault = normalizeHttpScheme(fromVault)
+                    prefs.edit(commit = true) { putString(KEY_DOWNLOAD_URL, normalizedVault) }
+                    return normalizedVault
                 }
             }
             return ""
@@ -79,11 +80,12 @@ class MemberAppLinkStore(context: Context) {
                 )
             }
             val hasExplicitScheme = HAS_SCHEME_REGEX.matches(cleaned) && !HOST_PORT_REGEX.matches(cleaned)
-            val normalized = if (!hasExplicitScheme) {
+            val normalizedRaw = if (!hasExplicitScheme) {
                 "https://$cleaned"
             } else {
                 cleaned
             }
+            val normalized = normalizeHttpScheme(normalizedRaw)
             if (!isValidHttpUrl(normalized)) {
                 return Result.failure(
                     IllegalArgumentException("Please enter a valid http:// or https:// download link.")
@@ -153,6 +155,15 @@ class MemberAppLinkStore(context: Context) {
         fun resolveDisplayUrl(customUrl: String): String {
             val trimmed = customUrl.trim()
             return trimmed.takeIf { isValidHttpUrl(it) && !isBlockedPreviewUrl(it) } ?: DEFAULT_MEMBER_APP_URL
+        }
+
+        fun normalizeHttpScheme(url: String): String {
+            val trimmed = url.trim()
+            return when {
+                trimmed.startsWith("https://", ignoreCase = true) -> "https://" + trimmed.substring(8)
+                trimmed.startsWith("http://", ignoreCase = true) -> "http://" + trimmed.substring(7)
+                else -> trimmed
+            }
         }
 
         fun isValidHttpUrl(url: String): Boolean {

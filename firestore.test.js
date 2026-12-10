@@ -452,10 +452,48 @@ test("MonthlySales & AppConfig: owner create, partial update, list, delete succe
     })
   );
 
+  await assertSucceeds(
+    db.collection(`users/${ALICE_UID}/appConfig`).doc("member_app_link").set({
+      userId: ALICE_UID,
+      downloadUrl: "HTTPS://example.com/app",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
   await assertFails(
     db.collection(`users/${ALICE_UID}/appConfig`).doc("member_app_link").set({
       userId: ALICE_UID,
       downloadUrl: "javascript:alert(1)",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Legacy document missing createdAt/userId cannot be updated directly, but owner can delete + recreate cleanly
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await context.firestore({ databaseId: DATABASE_ID })
+      .collection(`users/${ALICE_UID}/members`)
+      .doc("legacy_member_1")
+      .set({
+        name: "Legacy Member",
+        active: true,
+      });
+  });
+
+  await assertFails(
+    db.collection(`users/${ALICE_UID}/members`).doc("legacy_member_1").update({
+      name: "Legacy Member Updated",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  await assertSucceeds(db.collection(`users/${ALICE_UID}/members`).doc("legacy_member_1").delete());
+  await assertSucceeds(
+    db.collection(`users/${ALICE_UID}/members`).doc("legacy_member_1").set({
+      userId: ALICE_UID,
+      name: "Legacy Member Updated",
+      active: true,
       createdAt: created,
       updatedAt: created,
     })
